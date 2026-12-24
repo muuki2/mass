@@ -1,0 +1,331 @@
+"""The workspace y_t: the folder in which an agent team makes its deliverables.
+
+A :class:`Workspace` keeps file operations in one folder and runs commands
+there. :func:`workspace_digest` makes the text that an evaluator reads when it
+compares two workspaces.
+
+A workspace is not a security boundary. A command that a model writes can read
+and change files outside the folder. Run the executor in a container or in a
+virtual machine if you do not trust the model.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fnmatch
+import hashlib
+import os
+import signal
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+__all__ = [
+    "CommandResult",
+    "Workspace",
+    "WorkspaceError",
+    "workspace_digest",
+    "workspace_fingerprint",
+]
+
+# Environment variables that a command gets. All other variables stay out,
+# and thus API keys in the environment of the parent process stay out too.
+_ENV_ALLOWLIST = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "TZ", "SHELL")
+
+_SKIP_DIRS = frozenset(
+    {".git", ".home", ".venv", "venv", "__pycache__", "node_modules", ".mypy_cache", ".cache"}
+)
+_TEXT_SUFFIXES = frozenset(
+    {
+        ".md", ".txt", ".json", ".jsonl", ".csv", ".tsv", ".yaml", ".yml", ".toml", ".cfg",
+        ".ini", ".py", ".sh", ".log", ".tex", ".rst", ".html",
+    }
+)  # fmt: skip
+# Files that tell a reviewer the most come first in a digest.
+_PRIORITY = (
+    ("research_report.md", 0),
+    ("report.md", 0),
+    ("readme.md", 1),
+    ("metrics.json", 1),
+    ("index.json", 2),
+)
+
+
+class WorkspaceError(ValueError):
+    """A path is outside the workspace, or a file operation is not possible."""
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    """The result of a command.
+
+    Attributes:
+        exit_code: The exit code. It is ``None`` if the time limit stopped the
+            command.
+        output: The standard output and the standard error, in one text.
+        timed_out: ``True`` if the time limit stopped the command.
+    """
+
+    exit_code: int | None
+    output: str
+    timed_out: bool = False
+
+    @property
+    def ok(self) -> bool:
+        """``True`` if the command ended with exit code 0."""
+        return self.exit_code == 0 and not self.timed_out
+
+
+def _clip(text: str, limit: int) -> str:
+    """Keep the start and the end of a long text."""
+    if len(text) <= limit:
+        return text
+    head = limit * 2 // 3
+    tail = limit - head
+    return f"{text[:head]}\n... [{len(text) - limit} characters removed] ...\n{text[-tail:]}"
+
+
+class Workspace:
+    """A folder for the files of one episode.
+
+    Args:
+        root: The folder. The constructor makes it.
+        max_file_chars: The largest file that :meth:`write` accepts and that
+            :meth:`read` returns, in characters.
+        max_output_chars: The largest command output that :meth:`run` returns.
+        isolate_home: Give commands a ``HOME`` in the workspace (``.home``).
+            Then a command does not read the configuration of the user, for
+            example stored credentials, through ``~``.
+    """
+
+    def __init__(
+        self,
+        root: str | os.PathLike[str],
+        *,
+        max_file_chars: int = 200_000,
+        max_output_chars: int = 12_000,
+        isolate_home: bool = True,
+    ) -> None:
+        self.root = Path(os.path.realpath(root))
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.max_file_chars = max_file_chars
+        self.max_output_chars = max_output_chars
+        self.isolate_home = isolate_home
+
+    def resolve(self, path: str) -> Path:
+        """Return the absolute path of ``path`` and make sure that it is in the workspace.
+
+        Raises:
+            WorkspaceError: If the path is empty or leaves the workspace.
+        """
+        if not isinstance(path, str) or not path.strip():
+            raise WorkspaceError("the path is empty")
+        candidate = Path(path.strip())
+        if not candidate.is_absolute():
+            candidate = self.root / candidate
+        resolved = Path(os.path.realpath(candidate))
+        if resolved != self.root and self.root not in resolved.parents:
+            raise WorkspaceError(f"{path!r} is outside the workspace")
+        return resolved
+
+    def relative(self, path: Path) -> str:
+        """Return ``path`` relative to the workspace root, with forward slashes."""
+        return path.relative_to(self.root).as_posix()
+
+    def write(self, path: str, content: str) -> str:
+        """Write a text file and return its relative path. Parent folders are made."""
+        if len(content) > self.max_file_chars:
+            raise WorkspaceError(
+                f"the content has {len(content)} characters; the limit is {self.max_file_chars}"
+            )
+        target = self.resolve(path)
+        if target == self.root or target.is_dir():
+            raise WorkspaceError(f"{path!r} is a folder")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        return self.relative(target)
+
+    def read(self, path: str, start_line: int = 1, max_lines: int = 400) -> str:
+        """Return lines of a text file, with the line range in the first line."""
+        target = self.resolve(path)
+        if not target.is_file():
+            raise WorkspaceError(f"{path!r} is not a file")
+        try:
+            lines = target.read_text(encoding="utf-8").splitlines()
+        except UnicodeDecodeError as exc:
+            raise WorkspaceError(f"{path!r} is not a text file") from exc
+        first = max(1, start_line)
+        last = min(len(lines), first + max(1, max_lines) - 1)
+        body = _clip("\n".join(lines[first - 1 : last]), self.max_file_chars)
+        return f"[{self.relative(target)} lines {first}-{last} of {len(lines)}]\n{body}"
+
+    def edit(self, path: str, old_text: str, new_text: str) -> str:
+        """Replace one occurrence of ``old_text`` in a file.
+
+        Raises:
+            WorkspaceError: If ``old_text`` does not occur exactly one time.
+        """
+        target = self.resolve(path)
+        if not target.is_file():
+            raise WorkspaceError(f"{path!r} is not a file")
+        text = target.read_text(encoding="utf-8")
+        count = text.count(old_text) if old_text else 0
+        if count != 1:
+            raise WorkspaceError(
+                f"old_text occurs {count} times in {path!r}; it must occur exactly one time"
+            )
+        target.write_text(text.replace(old_text, new_text, 1), encoding="utf-8")
+        return self.relative(target)
+
+    def files(self, pattern: str = "*") -> list[str]:
+        """Return the relative paths of the files that agree with ``pattern``, sorted.
+
+        The pattern applies to the full relative path. ``*`` also agrees with
+        ``/``. Thus ``*.py`` finds the Python files of all folders. Symbolic
+        links are not in the result.
+        """
+        found: list[str] = []
+        for directory, names, filenames in os.walk(self.root):
+            names[:] = sorted(n for n in names if n not in _SKIP_DIRS)
+            for name in sorted(filenames):
+                path = Path(directory) / name
+                # A link can go out of the workspace, and a broken link has no content.
+                if path.is_symlink() or not path.is_file():
+                    continue
+                relative = self.relative(path)
+                if fnmatch.fnmatch(relative, pattern) or fnmatch.fnmatch(name, pattern):
+                    found.append(relative)
+        return sorted(found)
+
+    def _environment(self) -> dict[str, str]:
+        env = {key: os.environ[key] for key in _ENV_ALLOWLIST if key in os.environ}
+        home = self.root / ".home" if self.isolate_home else Path.home()
+        home.mkdir(parents=True, exist_ok=True)
+        env["HOME"] = str(home)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        return env
+
+    def run(self, command: str, timeout_s: float = 120.0) -> CommandResult:
+        """Run a shell command in the workspace root.
+
+        The command gets a small environment: ``PATH`` and the locale, but no
+        other variable of the parent process. Thus it does not get API keys
+        from the environment. The time limit stops the command and the
+        processes that it started. When the command ends, the function also
+        stops the processes that the command left in the background.
+        """
+        if not command.strip():
+            raise WorkspaceError("the command is empty")
+        process = subprocess.Popen(
+            command,
+            shell=True,
+            cwd=self.root,
+            env=self._environment(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+
+        def stop_group() -> None:
+            # Also stop the processes that the command left in the background.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGKILL)
+
+        try:
+            output, _ = process.communicate(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            stop_group()
+            try:
+                output, _ = process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                # A process that left the group holds the pipe open. Do not wait for it.
+                output = ""
+            return CommandResult(None, _clip(output or "", self.max_output_chars), timed_out=True)
+        stop_group()
+        return CommandResult(process.returncode, _clip(output or "", self.max_output_chars))
+
+
+def _digest_order(path: str) -> tuple[int, int, str]:
+    name = path.rsplit("/", 1)[-1].lower()
+    for key, rank in _PRIORITY:
+        if name == key:
+            return (rank, path.count("/"), path)
+    suffix = Path(name).suffix
+    rank = {".md": 3, ".json": 4, ".csv": 5, ".txt": 5, ".log": 7}.get(suffix, 6)
+    return (rank, path.count("/"), path)
+
+
+def workspace_digest(
+    root: str | os.PathLike[str], *, max_chars: int = 24_000, max_file_chars: int = 6_000
+) -> str:
+    """Return a text view of a workspace for an evaluator.
+
+    The digest has the list of all files with their sizes, and then the content
+    of the text files. Reports and result files come before code and logs. Each
+    file and the full digest have a limit, so that two workspaces get the same
+    space in a comparison.
+
+    Args:
+        root: The workspace folder.
+        max_chars: The largest length of the digest.
+        max_file_chars: The largest part of one file.
+    """
+    workspace = Workspace(root)
+    paths = workspace.files()
+    if not paths:
+        return "(the workspace is empty)"
+    listing = [f"{len(paths)} files:"]
+    # The list gets a part of the digest at most, so that the content has room.
+    listing_limit = max_chars // 4
+    for index, path in enumerate(paths):
+        try:
+            size = (workspace.root / path).stat().st_size
+        except OSError:
+            continue
+        line = f"- {path} ({size} bytes)"
+        if sum(map(len, listing)) + len(line) > listing_limit:
+            listing.append(f"- ... and {len(paths) - index} more files")
+            break
+        listing.append(line)
+    parts = ["\n".join(listing)]
+    # Room stays free for the note about the files that do not fit.
+    room_limit = max_chars - 80
+    used = len(parts[0])
+    omitted = 0
+    for path in sorted(paths, key=_digest_order):
+        if Path(path).suffix.lower() not in _TEXT_SUFFIXES:
+            continue
+        try:
+            text = (workspace.root / path).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        block = f"=== {path} ===\n{_clip(text, max_file_chars)}"
+        room = room_limit - used - 2  # Two characters separate the blocks.
+        if len(block) > room:
+            if room < 400:
+                omitted += 1
+                continue
+            block = block[: room - 40] + "\n... [cut at the digest limit] ..."
+        parts.append(block)
+        used += len(block) + 2
+    if omitted:
+        parts.append(f"({omitted} more text files do not fit in the digest)")
+    return "\n\n".join(parts)
+
+
+def workspace_fingerprint(root: str | os.PathLike[str]) -> str:
+    """Return a hash of the paths and the content of all files in a workspace."""
+    workspace = Workspace(root)
+    digest = hashlib.sha256()
+    for path in workspace.files():
+        try:
+            content = (workspace.root / path).read_bytes()
+        except OSError:
+            continue
+        digest.update(path.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(hashlib.sha256(content).digest())
+    return digest.hexdigest()[:16]
