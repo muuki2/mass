@@ -1,0 +1,103 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mass-rsi"
+version = "0.1.0"
+description = "Multi-Agent Self-Supervision (MASS): recursive self-improvement of a model with CAMEL agents on Tinker."
+readme = "README.md"
+# tinker, tinker-cookbook and camel-tinker require Python 3.11 or newer.
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "murat" }]
+keywords = [
+    "recursive-self-improvement",
+    "multi-agent",
+    "camel-ai",
+    "tinker",
+    "lora",
+    "fine-tuning",
+    "workflow-optimization",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+dependencies = [
+    # The bridge between CAMEL agents and Tinker: backends, recorder, dataset, rendering.
+    "camel-tinker>=0.2.1",
+    # Imported directly. camel-tinker installs them too.
+    "camel-ai>=0.2.90",
+    "tinker>=0.43",
+    # tinker-cookbook 0.9 says that it removes tinker_cookbook.renderers in 0.10.
+    # camel-tinker 0.2.1 imports that module.
+    "tinker-cookbook>=0.8.2,<0.10",
+    "torch",
+    "numpy>=1.26",
+    "pyyaml>=6",
+]
+
+[project.urls]
+Homepage = "https://github.com/muuki2/mass"
+Documentation = "https://github.com/muuki2/mass/tree/main/docs"
+Repository = "https://github.com/muuki2/mass"
+Issues = "https://github.com/muuki2/mass/issues"
+
+[project.scripts]
+mass = "mass.cli:main"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.17",
+    "mypy>=2.5",
+    "types-PyYAML",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mass"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "configs", "tasks", "docs", "examples", "README.md", "LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    # CAMEL warns about unknown model names (any Tinker model) on every backend.
+    "ignore:Unknown model:UserWarning",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests", "examples"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "D"]
+ignore = [
+    "D105", # magic methods
+    "D107", # __init__ (documented on the class)
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+"examples/**" = ["D103"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src"]
+warn_unused_ignores = true

@@ -1,0 +1,43 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Run output: workspaces, recorded trajectories, datasets, judgments
+runs/
+logs/
+*.log
+camel_logs/
+context_files/
+*.jsonl
+
+# Checkpoints and model weights
+checkpoints/
+*.safetensors
+*.ckpt
+*.pt
+
+# The paper is on arXiv (2610.12176). Do not put a copy in the repository.
+*.pdf
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
