@@ -1,0 +1,51 @@
+# A small first run: one MASS cycle on three small tasks with a small model.
+#
+# WARNING: This run calls Tinker and costs money. The two limits below are hard:
+#   max_sample_tokens     all sampling of the run (prompt tokens plus sampled tokens)
+#   sft.max_train_tokens  the training of one cycle
+#
+#   mass run configs/small.yaml --stop-after plan    # search, collect, and show the plan
+#   mass run configs/small.yaml                      # also train
+#   mass evaluate configs/small.yaml
+
+run_dir: runs/small
+tasks: tasks/smoke.yaml
+name: mass-small
+
+model:
+  model: Qwen/Qwen3.5-4B   # A chat model with tool support that Tinker samples from.
+  max_tokens: 4096
+
+generations: 1
+max_sample_tokens: 6000000
+max_concurrency: 4
+
+agent:
+  allow_exec: false         # The smoke tasks need no command execution.
+  orchestrator_max_turns: 30
+  worker_max_turns: 20
+  max_worker_calls: 8
+  episode_timeout_s: 1800
+
+search:
+  iterations: 2             # I: proposals for each task.
+
+collect:
+  candidates: 4             # M: runs for each task.
+  selected: 3               # K: ranks 1 and 2 train, rank 3 validates.
+
+evaluator:
+  digest_chars: 12000
+
+sft:
+  max_train_tokens: 2000000
+  lora_rank: 16
+  steps: 20
+  eval_every: 5
+  max_window_tokens: 16384
+  context_tokens: 2048
+  checkpoint_ttl_seconds: 604800   # The checkpoints expire after seven days.
+
+external:
+  rollouts: 2
+  seeds: [42]

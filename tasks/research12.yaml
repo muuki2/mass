@@ -1,0 +1,387 @@
+# Twelve research-programming tasks: four in finance, four in pharmacy and four in robotics.
+# Nine are training tasks. Three are test tasks, one in each domain. This is the layout of the
+# benchmark in the paper (Appendix B.1). The tasks of the paper are private, so these tasks
+# are ours. Each task makes its own synthetic data: it needs no download and no GPU.
+#
+# The tasks need command execution (agent.allow_exec). Run them in a container.
+
+_common: &deliverables
+  - research_report.md
+  - run.py
+  - results/metrics.json
+  - results/ablation.json
+  - logs.txt
+
+tasks:
+  # Finance -------------------------------------------------------------------
+  - task_id: fin_momentum
+    domain: finance
+    title: Cross-sectional momentum and reversal on simulated returns
+    split: train
+    deliverables: *deliverables
+    prompt: |
+      Study cross-sectional momentum against short-term reversal on simulated equity returns.
+
+      Simulate daily returns of 20 assets for 1500 days with a fixed seed. Use a two-state
+      regime model: in the "trend" state, returns have positive autocorrelation, and in the
+      "choppy" state they have negative autocorrelation. Add one common market factor.
+
+      Build two long-short strategies that rebalance weekly: momentum (rank on the past
+      60-day return, skip the last 5 days) and reversal (rank on the past 5-day return).
+      Backtest them with proportional transaction costs of 5 basis points for each trade. Use
+      the first 1000 days to select the lookback and the last 500 days as the test period.
+      Do not use test data for a selection.
+
+      Deliverables:
+      1) research_report.md with the sections Abstract, Data, Method, Results, Ablations,
+         Limitations. Each number in the report must come from a file in results/.
+      2) run.py: one entry point that makes all results again with the fixed seed.
+      3) src/: the simulator, the strategies and the backtester as separate modules.
+      4) results/metrics.json: for each strategy the test-period Sharpe ratio, annualized
+         return, annualized volatility, maximum drawdown, turnover and cost drag.
+      5) results/ablation.json: the Sharpe ratio for lookbacks of 20, 60 and 120 days, with
+         and without transaction costs, and for each regime.
+      6) logs.txt: your plan, the commands that you ran, and what you learned.
+
+      Use Python 3 with the standard library only. Do not download data.
+
+  - task_id: fin_vol_target
+    domain: finance
+    title: Volatility targeting on a simulated GARCH series
+    split: train
+    deliverables: *deliverables
+    prompt: |
+      Test if volatility targeting improves the risk-adjusted return of one risky asset.
+
+      Simulate 3000 daily returns from a GARCH(1,1) process with a fixed seed, a small
+      positive drift and occasional jumps. Compare three exposure rules: constant exposure,
+      exposure that is scaled to a 10% annualized volatility target with a 20-day realized
+      volatility estimate, and the same target with an exponentially weighted estimate. Limit
+      the leverage to 2. Charge 2 basis points for each unit of traded exposure. Estimate the
+      volatility only from data before each decision. Use a walk-forward design with a
+      250-day burn-in period.
+
+      Deliverables:
+      1) research_report.md with the sections Abstract, Data, Method, Results, Ablations,
+         Limitations. Each number in the report must come from a file in results/.
+      2) run.py: one entry point that makes all results again with the fixed seed.
+      3) src/: the simulator, the volatility estimators and the backtester as modules.
+      4) results/metrics.json: for each rule the Sharpe ratio, annualized volatility,
+         realized-volatility tracking error against the target, maximum drawdown and turnover.
+      5) results/ablation.json: the results for leverage limits of 1, 2 and 4, for estimator
+         windows of 10, 20 and 60 days, and with the jumps removed.
+      6) logs.txt: your plan, the commands that you ran, and what you learned.
+
+      Use Python 3 with the standard library only. Do not download data.
+
+  - task_id: fin_pairs
+    domain: finance
+    title: Pairs trading with planted and spurious pairs
+    split: train
+    deliverables: *deliverables
+    prompt: |
+      Build and evaluate a pairs-trading pipeline on simulated prices in which you know the
+      true pairs.
+
+      Simulate 2000 days of prices for 16 assets with a fixed seed. Eight assets form four
+      cointegrated pairs: the spread of each pair is a mean-reverting process. The other
+      eight assets are independent random walks. Use the first 1000 days to select pairs with
+      a test of your choice for a mean-reverting spread, for example a test on the
+      autoregressive coefficient of the spread. Trade the selected pairs on the last 1000 days
+      with a z-score rule: enter at 2, exit at 0.5, stop at 4. Charge 5 basis points for each
+      trade.
+
+      Deliverables:
+      1) research_report.md with the sections Abstract, Data, Method, Results, Ablations,
+         Limitations. Each number in the report must come from a file in results/.
+      2) run.py: one entry point that makes all results again with the fixed seed.
+      3) src/: the simulator, the pair selection and the trading rule as modules.
+      4) results/metrics.json: the precision and the recall of the pair selection against
+         the true pairs, and for the traded portfolio the Sharpe ratio, the number of trades,
+         the hit rate and the maximum drawdown.
+      5) results/ablation.json: the results for entry thresholds of 1.5, 2 and 2.5, without
+         the stop rule, and for a selection that takes the pairs with the highest return
+         correlation instead of the test.
+      6) logs.txt: your plan, the commands that you ran, and what you learned.
+
+      Use Python 3 with the standard library only. Do not download data.
+
+  - task_id: fin_capacity
+    domain: finance
+    title: Execution costs and the capacity of a long-short strategy
+    split: test
+    deliverables: *deliverables
+    prompt: |
+      Estimate the trading capacity of an equity long-short strategy after execution costs.
+
+      Simulate 750 days of returns, daily volumes and bid-ask spreads for 50 stocks with a
+      fixed seed. Give each stock a weak predictable return component, so that a signal
+      exists. Build a daily dollar-neutral long-short portfolio from the signal. Model three
+      costs: half the bid-ask spread for each trade, a market impact that follows a
+      square-root law in the traded fraction of the daily volume, and a borrowing cost for
+      short positions. Backtest the strategy for portfolio sizes from 1 million to 10 billion
+      on a logarithmic grid. Define the capacity as the size at which the net Sharpe ratio is
+      half the gross Sharpe ratio.
+
+      Deliverables:
+      1) research_report.md with the sections Abstract, Data, Method, Results, Ablations,
+         Limitations. Each number in the report must come from a file in results/.
+      2) run.py: one entry point that makes all results again with the fixed seed.
+      3) src/: the simulator, the cost model and the backtester as modules.
+      4) results/metrics.json: the gross Sharpe ratio, and for each portfolio size the net
+         Sharpe ratio, the mean participation rate and the cost in basis points for each
+         cost type. Give the estimated capacity.
+      5) results/ablation.json: the capacity with each cost type removed in turn, with a
+         weekly rebalance, and with a trade limit of 5% of the daily volume.
+      6) logs.txt: your plan, the commands that you ran, and what you learned.
+
+      Use Python 3 with the standard library only. Do not download data.
+
+  # Pharmacy ------------------------------------------------------------------
+  - task_id: pharm_pk_fit
+    domain: pharmacy
+    title: Parameter recovery for a one-compartment pharmacokinetic model
+    split: train
+    deliverables: *deliverables
+    prompt: |
+      Measure how well a least-squares fit recovers the parameters of a one-compartment
+      pharmacokinetic model with first-order absorption.
+
+      Simulate plasma concentration curves for 30 subjects with a fixed seed. Each subject
+      has its own absorption rate, elimination rate and volume of distribution, drawn from
+      log-normal distributions. Sample each curve at 10 time points over 24 hours and add
+      proportional measurement noise of 10%. Fit the three parameters of each subject by
+      nonlinear least squares. Write the optimizer yourself, for example a grid search that a
+      Gauss-Newton or a Nelder-Mead refinement follows. Report the half-life and the area
+      under the curve from the fitted parameters.
+
+      Deliverables:
+      1) research_report.md with the sections Abstract, Data, Method, Results, Ablations,
+         Limitations. Each number in the report must come from a file in results/.
+      2) run.py: one entry point that makes all results again with the fixed seed.
+      3) src/: the simulator, the model and the fitting code as modules.
+      4) results/metrics.json: the median relative error and the 90th percentile of the
+         relative error for each parameter, for the half-life and for the area under the
+         curve, and the number of fits that did not converge.
+      5) results/ablation.json: the errors for noise levels of 5%, 10% and 20%, for 6 and
+         for 10 sampling times, and for a fit on the logarithm of the concentration.
+      6) logs.txt: your plan, the commands that you ran, and what you learned.
+
+      Use Python 3 with the standard library only. Do not download data.
+
+  - task_id: pharm_dose_response
+    domain: pharmacy
+    title: Hill-curve fits and potency ranking with bootstrap intervals
+    split: train
+    deliverables: *deliverables
+    prompt: |
+      Rank compounds by potency from noisy dose-response data, with uncertainty.
+
+      Simulate dose-response data for 12 compounds with a fixed seed. Each compound follows a
+      four-parameter Hill curve with its own EC50, slope, bottom and top. Measure 8 doses on
+      a logarithmic grid, with 3 replicates for each dose and additive noise. Fit a
+      four-parameter and a three-parameter (bottom fixed at 0) Hill curve to each compound
+      with an optimizer that you write yourself. Estimate a 90% bootstrap interval for each
+      EC50. Rank the compounds by EC50 and compare the ranking with the true ranking.
+
+      Deliverables:
+      1) research_report.md with the sections Abstract, Data, Method, Results, Ablations,
+         Limitations. Each number in the report must come from a file in results/.
+      2) run.py: one entry point that makes all results again with the fixed seed.
+      3) src/: the simulator, the Hill model, the fitting code and the bootstrap as modules.
+      4) results/metrics.json: for each compound the true EC50, the fitted EC50 and its
+         interval. Overall: the rank correlation with the true ranking, the fraction of
+         intervals that contain the true EC50, and the model that an information criterion
+         prefers for each compound.
+      5) results/ablation.json: the rank correlation and the interval coverage for 1, 3 and
+         6 replicates, for 5 and 8 doses, and for the two noise levels 5% and 15% of the
+         top response.
+      6) logs.txt: your plan, the commands that you ran, and what you learned.
+
+      Use Python 3 with the standard library only. Do not download data.
+
+  - task_id: pharm_signal_detection
+    domain: pharmacy
+    title: Disproportionality signals in simulated adverse-event reports
+    split: train
+    deliverables: *deliverables
+    prompt: |
+      Evaluate disproportionality methods that find drug and adverse-event signals in
+      spontaneous reports.
+
+      Simulate 40,000 reports with a fixed seed. Each report names one of 60 drugs and one of
+      40 events. Draw drugs and events from skewed marginal distributions. Plant 30 true
+      signals: drug-event pairs with a reporting rate that is 2 to 5 times the rate under
+      independence. For each drug-event pair with 3 reports or more, calculate the
+      proportional reporting ratio and the reporting odds ratio with 95% confidence
+      intervals, and one shrinkage estimate of your choice that reduces false signals for
+      small counts. Call a pair a signal if the lower limit of its interval is above 1.
+
+      Deliverables:
+      1) research_report.md with the sections Abstract, Data, Method, Results, Ablations,
+         Limitations. Each number in the report must come from a file in results/.
+      2) run.py: one entry point that makes all results again with the fixed seed.
+      3) src/: the simulator, the three measures and the evaluation as modules.
+      4) results/metrics.json: for each measure the precision, the recall and the F1 score
+         against the planted signals, and the area under the precision-recall curve.
+      5) results/ablation.json: the results for 10,000 and 40,000 reports, for minimum
+         counts of 1, 3 and 5, and by the strength of the planted signal.
+      6) logs.txt: your plan, the commands that you ran, and what you learned.
+
+      Use Python 3 with the standard library only. Do not download data.
+
+  - task_id: pharm_sequence_recovery
+    domain: pharmacy
+    title: Sequence-recovery baselines for inverse folding
+    split: test
+    deliverables: *deliverables
+    prompt: |
+      Build the evaluation harness that a protein inverse-folding model would be compared
+      with: sequence recovery against random and Markov baselines.
+
+      Simulate 400 protein sequences of 60 to 200 residues with a fixed seed. Each residue
+      has a hidden structural state (helix, strand or coil) from a Markov chain, and each
+      state has its own amino-acid distribution. Treat the state sequence as the backbone
+      that the model sees. Split the proteins into 300 for fitting and 100 for testing.
+      Implement four predictors of the sequence from the backbone: uniform random, the
+      global amino-acid frequency, the state-conditional frequency, and a first-order Markov
+      model that uses the state and the previous residue.
+
+      Deliverables:
+      1) research_report.md with the sections Abstract, Data, Method, Results, Ablations,
+         Limitations. Each number in the report must come from a file in results/.
+      2) run.py: one entry point that makes all results again with the fixed seed.
+      3) src/: the simulator, the four predictors and the evaluation as modules.
+      4) results/metrics.json: for each predictor the mean sequence recovery, the
+         perplexity, and the recovery for each structural state, with bootstrap 95%
+         intervals over the test proteins.
+      5) results/ablation.json: the results for 50, 150 and 300 fitting proteins, with and
+         without smoothing of the counts, and for test proteins that are shorter or longer
+         than 120 residues.
+      6) logs.txt: your plan, the commands that you ran, and what you learned.
+
+      Use Python 3 with the standard library only. Do not download data.
+
+  # Robotics ------------------------------------------------------------------
+  - task_id: rob_astar_heuristics
+    domain: robotics
+    title: Heuristics for A* path planning on grid maps
+    split: train
+    deliverables: *deliverables
+    prompt: |
+      Compare heuristics for A* path planning on grid maps with obstacles.
+
+      Generate 200 random 40x40 grid maps with a fixed seed: 100 with obstacle densities of
+      10% to 30% and 100 with walls that have narrow doors. Use 8-connected movement with a
+      cost of 1 for straight moves and the square root of 2 for diagonal moves. Select a
+      start and a goal that a path connects. Implement A* with these heuristics: zero
+      (Dijkstra), Manhattan, Euclidean, octile, and weighted octile with weights of 1.5
+      and 3. Check with your code which heuristics are admissible for this movement model.
+
+      Deliverables:
+      1) research_report.md with the sections Abstract, Data, Method, Results, Ablations,
+         Limitations. Each number in the report must come from a file in results/.
+      2) run.py: one entry point that makes all results again with the fixed seed.
+      3) src/: the map generator, the planner and the heuristics as modules.
+      4) results/metrics.json: for each heuristic the mean number of expanded nodes, the
+         mean path cost divided by the optimal cost, the fraction of optimal paths and the
+         mean planning time. Say which heuristics are admissible.
+      5) results/ablation.json: the results for each of the two map types, for a
+         4-connected movement model, and for a different tie-break rule in the open list.
+      6) logs.txt: your plan, the commands that you ran, and what you learned.
+
+      Use Python 3 with the standard library only. Do not download data.
+
+  - task_id: rob_pid_tuning
+    domain: robotics
+    title: PID tuning for a simulated joint with saturation and noise
+    split: train
+    deliverables: *deliverables
+    prompt: |
+      Tune and compare P, PD and PID controllers for a simulated robot joint.
+
+      Simulate a second-order joint (inertia, viscous friction, a constant gravity-like
+      load) with a time step of 1 ms. Limit the actuator torque, add measurement noise with
+      a fixed seed, and delay the measurement by 5 ms. The task is a step change of the
+      target angle, followed by a load disturbance after 2 seconds. Tune each controller
+      with a search that you write yourself over its gains. Tune on 5 sets of plant
+      parameters and test on 20 different sets, so that you measure robustness and not only
+      the fit to one plant. Add anti-windup to the PID controller.
+
+      Deliverables:
+      1) research_report.md with the sections Abstract, Data, Method, Results, Ablations,
+         Limitations. Each number in the report must come from a file in results/.
+      2) run.py: one entry point that makes all results again with the fixed seed.
+      3) src/: the plant simulator, the controllers and the tuning search as modules.
+      4) results/metrics.json: for each controller on the test plants the mean overshoot,
+         the settling time, the steady-state error, the integral of the squared error and
+         the fraction of unstable runs.
+      5) results/ablation.json: the results without anti-windup, without the measurement
+         delay, with two times the noise, and with a derivative filter.
+      6) logs.txt: your plan, the commands that you ran, and what you learned.
+
+      Use Python 3 with the standard library only. Do not download data.
+
+  - task_id: rob_kalman_tracking
+    domain: robotics
+    title: Kalman filter tracking under model mismatch
+    split: train
+    deliverables: *deliverables
+    prompt: |
+      Evaluate a Kalman filter that tracks a moving target in two dimensions, with attention
+      to a wrong process model.
+
+      Simulate 200 trajectories of 300 steps with a fixed seed. The target moves with nearly
+      constant velocity and makes a sharp turn at a random time in half of the trajectories.
+      A sensor gives noisy positions and drops 10% of the measurements. Implement a
+      constant-velocity Kalman filter with matrix code that you write yourself. Compare it
+      with two baselines: the raw measurements with the last value held for a dropped
+      measurement, and a moving average. Check the consistency of the filter with the
+      normalized innovation squared.
+
+      Deliverables:
+      1) research_report.md with the sections Abstract, Data, Method, Results, Ablations,
+         Limitations. Each number in the report must come from a file in results/.
+      2) run.py: one entry point that makes all results again with the fixed seed.
+      3) src/: the simulator, the filter, the baselines and the evaluation as modules.
+      4) results/metrics.json: for each method the position error (RMSE) on straight
+         trajectories and on trajectories with a turn, the velocity error of the filter, and
+         the mean normalized innovation squared with its expected value.
+      5) results/ablation.json: the errors for a process noise that is 0.1, 1 and 10 times
+         the true value, for a dropout of 0%, 10% and 30%, and for a filter that increases
+         its process noise when the innovation is large.
+      6) logs.txt: your plan, the commands that you ran, and what you learned.
+
+      Use Python 3 with the standard library only. Do not download data.
+
+  - task_id: rob_tool_planning
+    domain: robotics
+    title: Symbolic planning against behavior cloning for tool use
+    split: test
+    deliverables: *deliverables
+    prompt: |
+      Build a small tool-use manipulation benchmark and compare a symbolic planner with
+      behavior cloning.
+
+      Define a symbolic world with a fixed seed: a robot gripper, 3 to 6 objects, and tools
+      (a stick to reach far objects, a lever to lift heavy objects, a box to stand on). A
+      task gives an initial state and a goal, for example "the far cube is in the bin". Each
+      action has preconditions and effects, and some goals need a tool that the robot must
+      fetch first. Generate 300 solvable tasks of three types. Implement a breadth-first
+      planner that finds the shortest plans. Train a behavior-cloning policy on the plans of
+      200 tasks: a classifier that you write yourself, which maps state features to the next
+      action. Test the two methods on the other 100 tasks, with a limit of 30 steps.
+
+      Deliverables:
+      1) research_report.md with the sections Abstract, Data, Method, Results, Ablations,
+         Limitations. Each number in the report must come from a file in results/.
+      2) run.py: one entry point that makes all results again with the fixed seed.
+      3) src/: the world model, the task generator, the planner and the policy as modules.
+      4) results/metrics.json: for each method and each task type the success rate, the
+         mean plan length divided by the optimal length, the tool-selection accuracy, and
+         the counts of the failure modes (wrong tool, precondition not met, step limit).
+      5) results/ablation.json: the results of the policy for 50, 100 and 200 training
+         tasks, without the tool features, and on tasks with more objects than in training.
+      6) logs.txt: your plan, the commands that you ran, and what you learned.
+
+      Use Python 3 with the standard library only. Do not download data.

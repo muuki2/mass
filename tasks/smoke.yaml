@@ -1,0 +1,66 @@
+# Three small tasks for a first run on Tinker: two training tasks and one test task.
+# They need no command execution: each deliverable is a file that the agents write.
+
+tasks:
+  - task_id: textstats
+    domain: tooling
+    title: A small text-statistics library
+    split: train
+    deliverables: [README.md, src/textstats.py, tests/test_textstats.py, DESIGN.md]
+    prompt: |
+      Write a small Python library that calculates statistics of a text.
+
+      The library is one module, src/textstats.py, with these functions: word_count,
+      sentence_count, type_token_ratio, most_common_words (with a stop-word list), and
+      flesch_reading_ease. Define the tokenization rules exactly, with the handling of
+      numbers, hyphens, apostrophes and empty input.
+
+      Deliverables:
+      1) src/textstats.py with type hints and docstrings. Use the standard library only.
+      2) tests/test_textstats.py with pytest tests for each function. Include edge cases.
+      3) README.md with the tokenization rules and one example for each function.
+      4) DESIGN.md with the decisions that you made, the cases that the functions do not
+         handle, and the checks that a reviewer did on the code.
+
+  - task_id: intervals
+    domain: tooling
+    title: An interval-set library
+    split: train
+    deliverables: [README.md, src/intervals.py, tests/test_intervals.py, DESIGN.md]
+    prompt: |
+      Write a small Python library for sets of closed integer intervals.
+
+      The library is one module, src/intervals.py, with a class IntervalSet. It supports
+      these operations: add an interval, remove an interval, union, intersection,
+      complement in a given range, a membership test, and the total length. The class keeps
+      its intervals sorted and merged at all times. State the complexity of each operation.
+
+      Deliverables:
+      1) src/intervals.py with type hints and docstrings. Use the standard library only.
+      2) tests/test_intervals.py with pytest tests for each operation. Include intervals
+         that touch, intervals that contain one another, and empty sets.
+      3) README.md with the invariants of the class and one example for each operation.
+      4) DESIGN.md with the decisions that you made, the complexity of each operation, and
+         the checks that a reviewer did on the code.
+
+  - task_id: ratelimit
+    domain: tooling
+    title: A token-bucket rate limiter
+    split: test
+    deliverables: [README.md, src/ratelimit.py, tests/test_ratelimit.py, DESIGN.md]
+    prompt: |
+      Write a small Python library for rate limiting with a token bucket.
+
+      The library is one module, src/ratelimit.py, with a class TokenBucket. The class has a
+      capacity and a refill rate. It supports these operations: try to take n tokens, the
+      time until n tokens are available, and a reset. The class gets the time from a clock
+      function that the caller gives, so that tests need no sleep. The class is safe for
+      use from more than one thread.
+
+      Deliverables:
+      1) src/ratelimit.py with type hints and docstrings. Use the standard library only.
+      2) tests/test_ratelimit.py with pytest tests that use a fake clock. Include a burst, a
+         refill after a long time, and a request for more tokens than the capacity.
+      3) README.md with the behavior of the bucket and one example for each operation.
+      4) DESIGN.md with the decisions that you made, the thread-safety argument, and the
+         checks that a reviewer did on the code.
