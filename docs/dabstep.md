@@ -281,7 +281,7 @@ The two configurations change these settings:
 | --- | --- | --- |
 | `model.model` | The model ID of the free tier | |
 | `agent.context_tokens` | 47,104, and 55,296 in the pilot | The context of 65,536 tokens, minus `max_tokens`, minus 2,048 tokens for the tool definitions. |
-| `max_concurrency` | 18, and 2 in the pilot | The pilot did not get to the rate limit. With 18, the teacher collection runs the 6 runs of 3 tasks at the same time. |
+| `max_concurrency` | 8, and 2 in the pilot | The rate limit. With 8, a run samples approximately 28 million tokens in one hour. With 18, each request was 4 times slower than with 2, and the run was not faster than with 8. |
 | `max_tokens` | 16,384, and 8,192 in the pilot | See [The pilot](#the-pilot). |
 | `max_sample_tokens` | 800 million | The numbers of the pilot. |
 | `agent.episode_timeout_s` | 3,600 | The rate limit makes the calls slower. |
@@ -381,7 +381,9 @@ The numbers for the experiment, from the pilot:
 95% of the sampling tokens are prompt tokens. With these numbers, the experiment needs
 approximately 630 million sampling tokens: 200 search episodes, 240 teacher episodes and 600
 measurement episodes. Thus `configs/dabstep-inkling.yaml` has a `max_sample_tokens` of 800
-million. The experiment needs approximately 22 hours with 4 episodes at the same time. The training of the pilot has 0.18 million tokens for each teacher run and each
+million. The free tier sampled approximately 28 million tokens in one hour with 8 episodes at
+the same time, and more episodes at the same time did not make it faster. Thus the
+experiment needs approximately 22 hours. The training of the pilot has 0.18 million tokens for each teacher run and each
 epoch, and 0.2 million tokens for each validation run and each pass. Read the plan
 (`--stop-after plan`) before the training, and set `sft.eval_every` and
 `sft.max_train_tokens` then.

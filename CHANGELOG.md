@@ -37,6 +37,8 @@ This file records all important changes to this project. The format follows
   room for the runs of more than one task (two times `collect.candidates` or more). Before,
   it collected the tasks one after the other, and a larger `max_concurrency` did not make it
   faster. The selected teachers do not change.
+- `configs/dabstep-inkling.yaml` has `max_concurrency: 8`. With 18, each request to the free
+  tier was 4 times slower, and the run was not faster.
 - `configs/dabstep-inkling.yaml` has `max_tokens: 16384` and `agent.context_tokens: 47104`.
   In the pilot, 3 of the 10 episodes of the trained model stopped without an answer at the
   limit of 8,192 output tokens.
