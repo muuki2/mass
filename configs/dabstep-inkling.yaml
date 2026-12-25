@@ -1,0 +1,85 @@
+# The DABstep experiment with the free tier of Inkling 2 Mini: one MASS round on 40 hard
+# tasks of the DABstep benchmark, and a measurement of the base model and of the trained
+# model on 100 held-out tasks. The settings are the settings of configs/dabstep.yaml. Only
+# the model, the context limit, the concurrency and the time limit of an episode change.
+# docs/dabstep.md has the protocol, the commands and the conditions of the free tier.
+#
+# WARNING: This run calls Tinker. The price list of Tinker gave 0 USD for this model ID on
+# 2026-12-25. The price list does not say that sampling from a trained checkpoint is also
+# free. Run configs/dabstep-inkling-pilot.yaml first, and look at your Tinker balance after
+# it. The two limits below are hard. They limit the cost if Tinker charges the run.
+#
+# The tasks run commands. Use the container, with the data folder as a read-only volume:
+#
+#   mass dabstep prepare --context-dir /work/data/dabstep/context
+#   docker run --rm -e TINKER_API_KEY -v "$PWD/runs:/work/runs" \
+#     -v "$PWD/data/dabstep:/work/data/dabstep:ro" \
+#     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+#     mass run configs/dabstep-inkling.yaml --stop-after plan --allow-exec
+
+run_dir: runs/dabstep-inkling
+tasks: data/dabstep/tasks.yaml
+name: mass-dabstep-inkling
+
+model:
+  # The free tier of Inkling 2 Mini. It has a context of 65,536 tokens for sampling and for
+  # training, and a rate limit. A prepaid account must have a positive balance. The models
+  # with a price are thinkingmachines/Inkling-2-Mini and
+  # thinkingmachines/Inkling-2-Mini:peft:262144. They have no rate limit of the free tier.
+  model: thinkingmachines/Inkling-2-Mini:peft:65536:free
+  temperature: 0.6          # The sampling settings of the paper (Appendix C.5).
+  top_p: 0.95
+  top_k: 20
+  max_tokens: 8192
+  # The renderer of this model keeps the reasoning of the earlier turns in the prompt. CAMEL
+  # removes it. With this setting, the model gets it, and each conversation trains as one
+  # sequence. The base model and the trained model have the same setting.
+  send_reasoning: true
+  # The default thinking effort of the renderer is 0.9. To change it for the base model and
+  # for the trained model:
+  # renderer: {effort: 0.7}
+
+generations: 1              # One MASS round: L0 -> L1.
+max_sample_tokens: 400000000
+# Tinker does not give the rate limit of the free tier. The Tinker client waits and sends a
+# request again if Tinker refuses it. Thus a higher number does not always go faster. The
+# pilot shows the rate.
+max_concurrency: 4
+
+agent:
+  allow_exec: false         # Turn on with --allow-exec, in the container.
+  data_dirs: [/work/data/dabstep/context]
+  # 65,536 tokens, minus max_tokens, minus 2,048 for the tool definitions.
+  context_tokens: 55296
+  orchestrator_max_turns: 40
+  worker_max_turns: 30
+  max_worker_calls: 8
+  command_timeout_s: 120
+  max_command_timeout_s: 300
+  # The rate limit makes the calls slower. An episode at its time limit is a wrong answer.
+  # The report of the measurement counts these episodes for each model.
+  episode_timeout_s: 3600
+
+search:
+  iterations: 4             # I: proposals for each task. The paper uses 10.
+
+collect:
+  candidates: 6             # M: runs for each task. The paper uses 18.
+  selected: 4               # K: ranks 1 to 3 train, rank 4 validates.
+
+evaluator:
+  digest_chars: 12000
+
+sft:
+  # The plan (--stop-after plan) gives the exact number of tokens before the training. The
+  # default window of 49,152 tokens is in the limit of 65,536 tokens of the free tier.
+  max_train_tokens: 60000000
+  epochs: 2.0
+  # Each validation pass saves the weights for sampling and the training state. The free
+  # storage of Tinker has a limit of 100 checkpoints or 100 GB for each organization. The
+  # plan gives the number of passes.
+  eval_every: 50
+  checkpoint_ttl_seconds: 2592000   # The checkpoints expire after 30 days.
+
+external:
+  seed: 5000                # Trial i of each model samples with the seed 5000 + i - 1.

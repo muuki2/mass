@@ -1,0 +1,61 @@
+# A pilot of the DABstep experiment with the free tier of Inkling 2 Mini: 4 training tasks,
+# and the 10 tasks of the developer set, which have public answers. Run it before
+# configs/dabstep-inkling.yaml. docs/dabstep.md has the commands and the conditions of the
+# free tier.
+#
+# WARNING: This run calls Tinker. The price list of Tinker gave 0 USD for this model ID on
+# 2026-12-25. The price list does not say that sampling from a trained checkpoint is also
+# free. Look at your Tinker balance after the pilot. The two limits below are hard. They
+# limit the cost if Tinker charges the run.
+
+run_dir: runs/dabstep-inkling-pilot
+tasks: data/dabstep/pilot.yaml
+name: mass-dabstep-inkling-pilot
+
+model:
+  # The free tier of Inkling 2 Mini. It has a context of 65,536 tokens for sampling and for
+  # training, and a rate limit. A prepaid account must have a positive balance.
+  model: thinkingmachines/Inkling-2-Mini:peft:65536:free
+  temperature: 0.6          # The sampling settings of the paper (Appendix C.5).
+  top_p: 0.95
+  top_k: 20
+  max_tokens: 8192
+  send_reasoning: true
+
+generations: 1
+max_sample_tokens: 30000000
+# Tinker does not give the rate limit of the free tier. The Tinker client waits and sends a
+# request again if Tinker refuses it. Thus a higher number does not always go faster.
+max_concurrency: 2
+
+agent:
+  allow_exec: false         # Turn on with --allow-exec, in the container.
+  data_dirs: [/work/data/dabstep/context]
+  # 65,536 tokens, minus max_tokens, minus 2,048 for the tool definitions.
+  context_tokens: 55296
+  orchestrator_max_turns: 40
+  worker_max_turns: 30
+  max_worker_calls: 8
+  command_timeout_s: 120
+  max_command_timeout_s: 300
+  # The rate limit makes the calls slower. An episode at its time limit is a wrong answer.
+  episode_timeout_s: 3600
+
+search:
+  iterations: 1
+
+collect:
+  candidates: 3
+  selected: 2               # Rank 1 trains, rank 2 validates.
+
+evaluator:
+  digest_chars: 12000
+
+sft:
+  max_train_tokens: 5000000
+  epochs: 2.0
+  eval_every: 5
+  checkpoint_ttl_seconds: 604800    # The checkpoints expire after seven days.
+
+external:
+  seed: 5000

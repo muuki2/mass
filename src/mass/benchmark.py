@@ -330,6 +330,7 @@ def _summary(rows: Sequence[Mapping[str, Any]], trials: int) -> dict[str, Any]:
         "answered": sum(1 for row in rows if row["answered"]),
         "completed": sum(1 for row in rows if row["status"] == "completed"),
         "errors": sum(1 for row in rows if row["status"] == "error"),
+        "timeouts": sum(1 for row in rows if row["status"] == "timeout"),
         "accuracy": _stats(accuracy),
         "output_tokens_per_task": _stats(tokens),
         "prompt_tokens_per_task": statistics.fmean(row["prompt_tokens"] for row in rows),
@@ -436,8 +437,9 @@ def _markdown(report: Mapping[str, Any]) -> str:
             f"## {label} ({tasks['tasks']} tasks, {tasks['scored_tasks']} with a score)",
             "",
             "| Model | Accuracy (%) | Output tokens per task | Score per output token, "
-            "ratio to L0 | Accuracy difference to L0 (95% interval over tasks) | Answered |",
-            "| --- | ---: | ---: | ---: | ---: | ---: |",
+            "ratio to L0 | Accuracy difference to L0 (95% interval over tasks) | Answered | "
+            "Timeouts |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
         for name, summary in by_model.items():
             delta = summary["accuracy_vs_base"]
@@ -451,12 +453,14 @@ def _markdown(report: Mapping[str, Any]) -> str:
                 f"| {name} | {spread(summary['accuracy'], 100, '{:.1f}')} | "
                 f"{spread(summary['output_tokens_per_task'], 1, '{:.0f}')} | "
                 f"{number(summary['score_per_output_token_vs_base'], '{:.2f}')} | {interval} | "
-                f"{summary['answered']}/{summary['episodes']} |"
+                f"{summary['answered']}/{summary['episodes']} | {summary['timeouts']} |"
             )
         lines.append("")
     lines += [
         "Accuracy and output tokens are the mean and the sample standard deviation of the "
-        "trial values. An episode without an answer file is a wrong answer.",
+        "trial values. An episode without an answer file is a wrong answer. An episode that "
+        "got to its time limit is in the Timeouts column. If Tinker makes the requests of one "
+        "model slower than the requests of the other model, this column shows it.",
         "",
     ]
     return "\n".join(lines)

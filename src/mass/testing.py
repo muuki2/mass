@@ -75,13 +75,28 @@ T = TypeVar("T")
 BASE_MODEL = "Qwen/Qwen3-8B"
 """The base model of the fake model. The fakes use its real renderer and tokenizer."""
 
-MODELS = ("Qwen/Qwen3-8B", "Qwen/Qwen3.5-4B", "Qwen/Qwen3.8-27B", "Qwen/Qwen4-35B-A3B")
+MODELS = (
+    "Qwen/Qwen3-8B",
+    "Qwen/Qwen3.5-4B",
+    "Qwen/Qwen3.8-27B",
+    "Qwen/Qwen4-35B-A3B",
+    "thinkingmachines/Inkling-2-Mini",
+)
 """The base models that the fakes can play, each with its default renderer.
 
-The four models write reasoning and tool calls in three different formats."""
+The five models write reasoning and tool calls in four different formats."""
 
 END = "<|im_end|>"
 """The end token of a completion. A policy puts it at the end of a complete response."""
+
+_TOOL_RESULT_MARKS = ("<tool_response>", "<|im_start|>tool\n", "<|message_tool|>")
+"""The start of a tool result in a prompt: Qwen3 to Qwen3.8, then Qwen4, then Inkling 2."""
+
+_USER_MESSAGE_MARKS = (
+    ("<|im_start|>user\n", "<|im_end|>"),
+    ("<|message_user|><|content_text|>", "<|end_message|>"),
+)
+"""The start and the end of a user message in a prompt: Qwen, then Inkling 2."""
 
 Policy = Callable[[str, tinker.SamplingParams], str]
 """A function that gets the text of a prompt and gives the text of the completion.
@@ -169,7 +184,7 @@ def completion_tokens(
 
 def tool_results(prompt: str) -> int:
     """Return the number of tool results in the text of a prompt."""
-    return prompt.count("<tool_response>") + prompt.count("<|im_start|>tool\n")
+    return sum(prompt.count(mark) for mark in _TOOL_RESULT_MARKS)
 
 
 class FakeFuture(Generic[T]):
@@ -440,8 +455,11 @@ def tool_call(name: str, **arguments: Any) -> str:
 
 def first_user_message(prompt: str) -> str:
     """Return the first user message of a rendered prompt."""
-    start = prompt.index("<|im_start|>user\n") + len("<|im_start|>user\n")
-    return prompt[start : prompt.index(END, start)]
+    for start_mark, end_mark in _USER_MESSAGE_MARKS:
+        if start_mark in prompt:
+            start = prompt.index(start_mark) + len(start_mark)
+            return prompt[start : prompt.index(end_mark, start)]
+    raise ValueError("the prompt has no user message in a format of MODELS")
 
 
 def _score(digest: str) -> int:

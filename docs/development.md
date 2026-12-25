@@ -47,10 +47,10 @@ has the stand-ins:
   function. The function gets the text of the prompt. It writes the completion in the format
   of Qwen3. For a different model, the client changes the completion into the format of
   that model.
-- **`MODELS`**: the four models that the fakes can play: `Qwen/Qwen3-8B`, `Qwen/Qwen3.5-4B`,
-  `Qwen/Qwen3.8-27B` and `Qwen/Qwen4-35B-A3B`. They write reasoning and tool calls in three
-  different formats. The tests run an episode, a context summary and a full MASS cycle with
-  each of them.
+- **`MODELS`**: the five models that the fakes can play: `Qwen/Qwen3-8B`, `Qwen/Qwen3.5-4B`,
+  `Qwen/Qwen3.8-27B`, `Qwen/Qwen4-35B-A3B` and `thinkingmachines/Inkling-2-Mini`. They write
+  reasoning and tool calls in four different formats. The tests run an episode, a context
+  summary and a full MASS cycle with each of them.
 - **`FakeServiceClient`** and **`FakeTrainingClient`**: they record each training call. A test
   can set the validation loss of each pass, and thus decide which checkpoint is the best.
 - **`team_policy`**: a function that plays all roles. With `workers_think=True`, each turn of
@@ -84,7 +84,7 @@ the Bradley-Terry order of the runs, and the selected checkpoint.
   `forward`, `save_weights_for_sampler`, `save_state`, `create_training_client_from_state`,
   `sample`), with the same arguments.
 - **They do not show that a model improves.** The scripted model does not learn.
-- **They use the renderers of four Qwen models.** For a different model, read the training
+- **They use the renderers of five models.** For a different model, read the training
   plan before you train: it gives the number of turns that are exact.
 - **They do not show that the prompt of a renderer is the prompt that the model expects.**
   That is the work of `tml-renderers` and of the live tests of camel-tinker.

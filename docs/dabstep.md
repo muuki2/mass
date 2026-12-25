@@ -120,6 +120,9 @@ the interval.
   sequence. See [Configuration](configuration.md#reasoning-in-the-history). The two models
   have the same setting, so the comparison is fair. The pilot is the first run of this
   setting on Tinker.
+- [`configs/dabstep-inkling.yaml`](../configs/dabstep-inkling.yaml) runs the same experiment
+  with the free tier of Inkling 2 Mini. See
+  [The free tier of Inkling 2 Mini](#the-free-tier-of-inkling-2-mini).
 
 ## Score the held-out tasks
 
@@ -250,6 +253,74 @@ sampled tokens, and 0.65 USD to 0.92 USD for one million training tokens.
   teacher collection, and 600 in the two measurements.
 - Check the prices before you start. They can change.
 
+## The free tier of Inkling 2 Mini
+
+Tinker has a free tier for Inkling 2 Mini, a model of Thinking Machines with 26 billion
+parameters. Two configurations run the experiment with it:
+[`configs/dabstep-inkling-pilot.yaml`](../configs/dabstep-inkling-pilot.yaml) and
+[`configs/dabstep-inkling.yaml`](../configs/dabstep-inkling.yaml). Use them in the commands
+of [Run the experiment](#run-the-experiment), in place of `configs/dabstep-pilot.yaml` and
+`configs/dabstep.yaml`. The split, the measurement and the scoring do not change.
+
+The price list and the changelog of Tinker gave these conditions on 2026-12-25:
+
+- The model ID is `thinkingmachines/Inkling-2-Mini:peft:65536:free`. Prompt tokens, sampled
+  tokens and training tokens have a price of 0 USD.
+- "Free training and sampling have a 64K context limit and are subject to rate limits.
+  Requests may be throttled when those limits are reached." Tinker gives no numbers for the
+  rate limits.
+- "Prepaid accounts must have a positive balance to use the free tier."
+- The storage of checkpoints is free up to 100 GB or 100 checkpoints for each organization.
+
+Thus you still need a Tinker account with a positive balance, and its key.
+
+The two configurations change four settings:
+
+| Setting | Value | Reason |
+| --- | --- | --- |
+| `model.model` | The model ID of the free tier | |
+| `agent.context_tokens` | 55,296 | The context of 65,536 tokens, minus `max_tokens`, minus 2,048 tokens for the tool definitions. |
+| `max_concurrency` | 4, and 2 in the pilot | The rate limit. |
+| `agent.episode_timeout_s` | 3,600 | The rate limit makes the calls slower. |
+
+The training window of 49,152 tokens is in the context limit. The other settings are the
+settings of `configs/dabstep.yaml`.
+
+What we know from offline tests:
+
+- The renderer of this model (`Inkling2`, from `tml-renderers`) writes the tool definitions,
+  the tool calls, the tool results and the reasoning, and it reads them from sampled tokens.
+  A scripted model that writes in this format runs an episode, a context summary and a full
+  MASS round, also with the model ID of the free tier.
+- The renderer keeps the reasoning of the earlier turns in the prompt, as the renderers of
+  Qwen3.8 and Qwen4 do. In the scripted run, `send_reasoning` changes 54 training windows
+  into 18 windows, with 35% of the training tokens and less than 1% more prompt tokens.
+- tinker-cookbook has a learning rate for this model.
+
+What we do not know:
+
+- **The rate limit, and thus the time of the experiment.** The Tinker client waits and sends
+  a request again when Tinker refuses it. Thus the rate limit makes a run slower, and it does
+  not stop the run. But an episode that gets to its time limit is a wrong answer. The report
+  has a Timeouts column with the number of these episodes for each model. If the two numbers
+  are very different, the rate limit changed the comparison. Then make the time limit
+  longer, and do the measurement of the two models again with a new `--name`.
+- **The price of sampling from a trained checkpoint.** The price list gives the price for a
+  model ID. A trained model is the path of a checkpoint. Look at the balance of your account
+  after the pilot. If Tinker uses the prices of the model with a price (0.15 USD for one
+  million prompt tokens, 0.50 USD for one million sampled tokens, 0.75 USD for one million
+  training tokens), the limits of the pilot cost 15 USD and 3.75 USD at most, and the limits
+  of the experiment cost 200 USD and 45 USD at most.
+- **The accuracy of this model on the benchmark.** If the base model answers almost no task,
+  or almost all tasks, the experiment cannot show a difference. The pilot measures the base
+  model on the 10 tasks of the developer set.
+- **The sampling settings.** Temperature 0.6, top-p 0.95 and top-k 20 are the settings of
+  the paper, for a Qwen model. Thinking Machines gives no recommended values for this model.
+  The two models have the same settings.
+- **The thinking effort.** The renderer adds "Thinking effort level: 0.9" to each prompt.
+  `renderer: {effort: 0.7}` in the `model` section changes it for the two models. The
+  documentation of Tinker says that a higher value tends to give more reasoning.
+
 ## What is tested
 
 - The scoring function is a port of the function of the leaderboard. It gives the same
@@ -260,13 +331,15 @@ sampled tokens, and 0.65 USD to 0.92 USD for one million training tokens.
   scripted agent read the documentation with `read_file`, calculated two answers of the
   developer set with pandas, and wrote `answer.txt`. `mass benchmark` scored the two answers
   as correct and wrote a file of answers with 450 rows.
-- The offline tests run a MASS round and the measurement with a scripted model.
+- The offline tests run a MASS round and the measurement with a scripted model. They run
+  the MASS round in the format of each model that the configurations name.
 
 ## What is not tested
 
 - No step ran on Tinker. We do not know the accuracy of the model on this benchmark.
 - We did not give a file of answers to the leaderboard.
 - The pilot is the first run of `send_reasoning` on Tinker.
+- We did not use the free tier of Inkling 2 Mini. We do not know its rate limit.
 - The context length of `Qwen/Qwen4-35B-A3B` on Tinker is 64K or 256K tokens, by the model
   ID. `mass` gets the length from Tinker when the run starts. We did not check which length
   this model name gives.

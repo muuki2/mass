@@ -143,11 +143,25 @@ def test_a_summary_of_a_long_context_does_not_keep_the_workflow(
     assert stats.skipped_conversations == 0 and stats.conversations == len(conversations)
 
 
+QWEN_MARKS = ("<|im_end|>", "<tool_call>", "</think>")
+TURN_MARKS = {
+    "thinkingmachines/Inkling-2-Mini": (
+        "<|content_model_end_sampling|>",
+        "<|content_invoke_tool_json|>",
+        "<|content_thinking|>",
+    )
+}
+"""One mark for each turn, each tool call and each block of reasoning that a model writes.
+
+``QWEN_MARKS`` has the marks of the Qwen models. ``TURN_MARKS`` has the other models."""
+
+
 @pytest.mark.parametrize("base_model", MODELS)
 def test_each_model_format_gives_training_windows_of_its_sampled_tokens(
     tmp_path, base_model
 ) -> None:
-    # Qwen3, Qwen3.5 and Qwen3.8, and Qwen4 write reasoning and tool calls in three formats.
+    # Qwen3, Qwen3.5 and Qwen3.8, Qwen4, and Inkling 2 write reasoning and tool calls in
+    # four formats.
     workflow = parse_workflow(json.dumps(proposal(2, 1)))
     model = fake_model(team_policy(), base_model=base_model)
     episode = MultiAgentExecutor().run(
@@ -163,7 +177,8 @@ def test_each_model_format_gives_training_windows_of_its_sampled_tokens(
     # workers saw the recorded prompts, and the orchestrator prompt was rewritten.
     assert (stats.examples, stats.exact_examples, stats.rewritten_prompt_examples) == (9, 6, 3)
     supervised = "".join(decode(w.tokens[w.weights > 0].tolist(), base_model) for w in windows)
-    assert supervised.count("<|im_end|>") == 9 and supervised.count("<tool_call>") == 6
+    turn, call, _ = TURN_MARKS.get(base_model, QWEN_MARKS)
+    assert supervised.count(turn) == 9 and supervised.count(call) == 6
     assert "I follow the plan." in supervised and "Report: wrote src/solution.py" in supervised
     assert "Create an agent team" not in "".join(
         decode(w.tokens.tolist(), base_model) for w in windows
@@ -253,7 +268,8 @@ def test_a_conversation_with_reasoning_is_one_window_if_the_reasoning_is_sent_ba
         text = decode(window.tokens.tolist(), base_model)
         supervised = decode(window.tokens[window.weights > 0].tolist(), base_model)
         # A window has the three turns of its conversation, each with its reasoning.
-        assert supervised.count("<|im_end|>") == 3 and supervised.count("</think>") == 3
+        turn, _, reasoning = TURN_MARKS.get(base_model, QWEN_MARKS)
+        assert supervised.count(turn) == 3 and supervised.count(reasoning) == 3
         assert "Create an agent team" not in text
     # The model sees more prompt tokens: the reasoning of the earlier turns.
     assert sum(len(p) for p in client.prompts) > sum(len(p) for p in plain_client.prompts)

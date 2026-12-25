@@ -12,6 +12,7 @@ from mass.evaluator import PairwiseEvaluator
 from mass.executor import MultiAgentExecutor
 from mass.loop import MassRun
 from mass.models import ModelSpec, SamplingBudgetExceeded, TinkerModel, resolve_renderer
+from mass.sft import FALLBACK_LEARNING_RATE, default_learning_rate
 from mass.tasks import Task
 from mass.testing import (
     BASE_MODEL,
@@ -162,6 +163,24 @@ def test_a_cycle_runs_with_the_format_of_each_model(tmp_path, base_model) -> Non
     report = evaluate_run(run)
     assert report["comparisons"][0]["all"]["share"] == 1.0
     assert report["behavior"]["L0"]["delegation"] == 0 < report["behavior"]["L1"]["delegation"]
+
+
+def test_a_cycle_runs_with_the_model_id_of_a_free_tier(tmp_path) -> None:
+    # Tinker adds the context length and the tier to the name of a model. The renderer and
+    # the learning rate are those of the model, and Tinker gets the complete ID.
+    model = "thinkingmachines/Inkling-2-Mini"
+    free = f"{model}:peft:65536:free"
+    run, _, service = _run(tmp_path, generations=1, model={"model": free, "send_reasoning": True})
+    specs = run.run()
+    assert run.completed_generations == 1
+    assert specs[1].base_model == free and specs[1].send_reasoning
+    assert specs[1].renderer == renderer_config(resolve_renderer(model))
+    assert service.training_clients[0].base_model == free
+    assert default_learning_rate(free) == default_learning_rate(model) != FALLBACK_LEARNING_RATE
+    train = json.loads((run.generation_dir(0) / "sft" / "result.json").read_text())["plan"]["train"]
+    # Each conversation has three turns. With the reasoning in the prompt, it is one window.
+    assert train["skipped_conversations"] == 0
+    assert 3 * sum(train["windows_by_group"].values()) == train["examples"]
 
 
 def test_a_run_can_send_the_reasoning_back_to_the_model(tmp_path) -> None:

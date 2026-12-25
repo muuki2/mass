@@ -6,6 +6,18 @@ This file records all important changes to this project. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `configs/dabstep-inkling.yaml` and `configs/dabstep-inkling-pilot.yaml`: the DABstep
+  experiment with the free tier of Inkling 2 Mini on Tinker
+  (`thinkingmachines/Inkling-2-Mini:peft:65536:free`). `docs/dabstep.md` has the conditions of
+  the free tier and what we do not know about it. The experiment did not run.
+- The offline tests also use the renderer and the tokenizer of
+  `thinkingmachines/Inkling-2-Mini` (`mass.testing.MODELS`). They run an episode, a context
+  summary and a full MASS cycle in its format, and a cycle with the model ID of the free tier.
+- The report of `mass benchmark` has a Timeouts column: the number of episodes of each model
+  that got to their time limit. `report.json` has the number as `timeouts`.
+
 ### Fixed
 
 - `mass benchmark` counted an episode in which a model call failed as a wrong answer. Such an

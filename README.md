@@ -41,12 +41,12 @@ flowchart LR
 
 - **This is an independent implementation.** It does not use the code of the authors, and it
   is not a product of Sakana AI, UC Berkeley, CAMEL-AI.org or Thinking Machines.
-- **The code is tested offline.** 280 tests run the full loop with a scripted model and a fake
+- **The code is tested offline.** 285 tests run the full loop with a scripted model and a fake
   Tinker service: workflow search, teacher collection, the tournament, the dataset, training,
   checkpoint selection, a second cycle, and the evaluation. They also test what happens when
   a model call fails, when a limit stops a run, and when a run continues. The tests use the
-  real renderers and tokenizers of four Qwen models, which write reasoning and tool calls in
-  three different formats.
+  real renderers and tokenizers of four Qwen models and of Inkling 2 Mini, which write
+  reasoning and tool calls in four different formats.
 - **The code did not run on the Tinker service yet, and the results of the paper are not
   reproduced here.** A run on Tinker costs money. Start with `configs/small.yaml`, and read
   [Cost and safety](docs/cost-and-safety.md) first.
@@ -130,6 +130,7 @@ plan and the evaluation tables. The files of the run are in `runs/demo/run`. The
 steps of the method. It does not show that a model improves.
 
 `--model Qwen/Qwen3.8-27B` runs the demo with the renderer and the tokenizer of that model.
+`--model thinkingmachines/Inkling-2-Mini` is also possible.
 `--send-reasoning` sends the reasoning of the earlier turns back to the model. Compare the
 training plan with and without it.
 

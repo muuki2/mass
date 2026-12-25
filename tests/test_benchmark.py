@@ -145,6 +145,8 @@ def test_each_model_answers_the_held_out_tasks_with_matched_seeds(trained) -> No
     assert base["accuracy"]["std"] == pytest.approx(0.1443, abs=1e-4)
     assert new["accuracy"] == {"trials": [1.0, 1.0, 1.0], "mean": 1.0, "std": 0.0}
     assert (base["answered"], base["episodes"]) == (9, 12) and new["answered"] == 12
+    # No episode got to its time limit. The report has a column for this number.
+    assert base["timeouts"] == 0 and new["timeouts"] == 0
     # The trained model writes fewer tokens, so its score for each output token is higher.
     assert new["output_tokens_per_task"]["mean"] < base["output_tokens_per_task"]["mean"]
     ratio = (1.0 / new["output_tokens_per_task"]["mean"]) / (
@@ -163,6 +165,7 @@ def test_each_model_answers_the_held_out_tasks_with_matched_seeds(trained) -> No
     text = (folder / "report.md").read_text()
     assert "| L0 | 33.3 ± 14.4 |" in text and "| L1 | 100.0 ± 0.0 |" in text
     assert "+66.7" in text and "## hard (2 tasks, 2 with a score)" in text
+    assert "| Answered | Timeouts |" in text and "| 9/12 | 0 |" in text
 
     # A second call does not sample again.
     calls = models.calls
