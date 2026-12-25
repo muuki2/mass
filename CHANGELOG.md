@@ -6,6 +6,47 @@ This file records all important changes to this project. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
+This version adds a measurement on a benchmark with checked answers, and it prepares an
+experiment on the DABstep benchmark. The experiment did not run. See `docs/dabstep.md`.
+
+### Added
+
+- `mass benchmark` and `run_benchmark`: each model of a run works alone on the test tasks, in
+  trials with matched seeds, as the paper measures public benchmarks (Appendix C.5). The
+  answer of an episode is the text of `answer.txt` in its workspace. The report gives the
+  accuracy, the output tokens for each task, the score for each output token as a ratio to
+  the base model, and the accuracy difference with an interval.
+  - The correct answers come from a references file, or from the per-task scores that a
+    leaderboard gave for a file of answers. A model never gets them.
+  - The command writes one file of answers for each model and each trial, for a leaderboard.
+- `mass dabstep prepare` and `mass.benchmarks.dabstep`: the command downloads the DABstep
+  benchmark (Egg et al., 2025, CC BY 4.0) at a fixed revision, compares each file with a
+  checksum, and makes the tasks of an experiment. The repository does not contain the data.
+  - The split keeps families of hard questions out of the training tasks. Most hard tasks of
+    the benchmark are the same question with different parameters.
+  - `mass.benchmarks.dabstep_scorer` is a port of the scoring function of the leaderboard. It
+    gave the same result as the original for 200,007 pairs of answers.
+- `agent.data_dirs`: folders with the data of the tasks, which are not in the workspaces. The
+  `read_file` tool reads their files by an absolute path. No file tool writes to them.
+- `configs/dabstep.yaml` and `configs/dabstep-pilot.yaml`.
+- The Docker images have pandas, for the shell commands of the agents.
+
+### Changed
+
+- `Workspace.read` reads a file line by line. Thus a range of lines of a large file does not
+  need the full file in memory.
+
+### Known issues
+
+The known issues of version 0.3.0 apply to this version too, with these changes:
+
+- The DABstep experiment did not run on Tinker. The measurement is tested with a scripted
+  model, also in the container with the real data of the benchmark.
+- The answers of the 450 tasks of DABstep are not public. A score for the held-out tasks
+  needs the leaderboard of the benchmark, or a references file from you.
+
 ## [0.3.0] - 2026-12-25
 
 This version adds a setting that sends the reasoning of the earlier turns of an agent back

@@ -170,10 +170,11 @@ def file_tools(
         )
 
     def read_file(path: str, start_line: int = 1, max_lines: int = 400) -> str:
-        """Read a text file in the workspace.
+        """Read a text file in the workspace, or in the data directory of the task.
 
         Args:
-            path (str): The path of the file, relative to the workspace root.
+            path (str): The path of the file, relative to the workspace root. For a
+                file of the data directory of the task, the absolute path.
             start_line (int): The first line to return. The first line is 1.
             max_lines (int): The largest number of lines to return.
 

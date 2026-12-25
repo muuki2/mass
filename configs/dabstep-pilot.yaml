@@ -1,0 +1,51 @@
+# A pilot of the DABstep experiment: 4 training tasks, and the 10 tasks of the developer
+# set, which have public answers. Run it before configs/dabstep.yaml. It shows that each
+# step operates on Tinker, and it gives the tokens that one episode needs.
+# docs/dabstep.md has the commands.
+#
+# WARNING: This run calls Tinker and costs money. The two limits below are hard.
+
+run_dir: runs/dabstep-pilot
+tasks: data/dabstep/pilot.yaml
+name: mass-dabstep-pilot
+
+model:
+  model: Qwen/Qwen4-35B-A3B
+  temperature: 0.6
+  top_p: 0.95
+  top_k: 20
+  max_tokens: 8192
+  send_reasoning: true
+
+generations: 1
+max_sample_tokens: 30000000
+max_concurrency: 4
+
+agent:
+  allow_exec: false         # Turn on with --allow-exec, in the container.
+  data_dirs: [/work/data/dabstep/context]
+  orchestrator_max_turns: 40
+  worker_max_turns: 30
+  max_worker_calls: 8
+  command_timeout_s: 120
+  max_command_timeout_s: 300
+  episode_timeout_s: 1800
+
+search:
+  iterations: 1
+
+collect:
+  candidates: 3
+  selected: 2               # Rank 1 trains, rank 2 validates.
+
+evaluator:
+  digest_chars: 12000
+
+sft:
+  max_train_tokens: 5000000
+  epochs: 2.0
+  eval_every: 5
+  checkpoint_ttl_seconds: 604800    # The checkpoints expire after seven days.
+
+external:
+  seed: 5000

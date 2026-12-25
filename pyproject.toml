@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mass-rsi"
-version = "0.3.0"
+version = "0.4.0"
 description = "Multi-Agent Self-Supervision (MASS): recursive self-improvement of a model with CAMEL agents on Tinker."
 readme = "README.md"
 # tinker, tinker-cookbook and camel-tinker require Python 3.11 or newer.
@@ -63,6 +63,9 @@ Issues = "https://github.com/muuki2/mass/issues"
 mass = "mass.cli:main"
 
 [project.optional-dependencies]
+# For the shell commands of the agents in a data-analysis benchmark (DABstep). The Docker
+# images have it.
+analysis = ["pandas>=2"]
 dev = [
     "pytest>=8",
     "ruff>=0.17",

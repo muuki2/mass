@@ -56,7 +56,8 @@ ARG TINKER_COOKBOOK=""
 RUN --mount=type=cache,target=/root/.cache/uv \
     mkdir -p src/mass \
     && touch README.md LICENSE src/mass/__init__.py \
-    && uv pip install --system -e . ${TINKER_COOKBOOK:+"tinker-cookbook${TINKER_COOKBOOK}"} \
+    && uv pip install --system -e ".[analysis]" \
+        ${TINKER_COOKBOOK:+"tinker-cookbook${TINKER_COOKBOOK}"} \
     && uv pip list --system | grep -iE "^(camel-ai|camel-tinker|tinker|tinker-cookbook|tml-renderers|openai|pydantic|torch|mcp) "
 
 # --- The checks. -------------------------------------------------------------

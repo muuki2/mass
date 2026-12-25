@@ -21,3 +21,5 @@ context_files
 *.jsonl
 # The paper is on arXiv (2610.12176).
 *.pdf
+# Benchmark data that a command downloads.
+data

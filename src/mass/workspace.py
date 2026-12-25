@@ -21,6 +21,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -110,6 +111,9 @@ class Workspace:
         isolate_home: Give commands a ``HOME`` in the workspace (``.home``).
             Then a command does not read the configuration of the user, for
             example stored credentials, through ``~``.
+        data_dirs: Folders with the data of a task, which are not in the
+            workspace. :meth:`read` also reads a file of these folders, by its
+            absolute path. No method writes to them.
     """
 
     def __init__(
@@ -119,12 +123,14 @@ class Workspace:
         max_file_chars: int = 200_000,
         max_output_chars: int = 12_000,
         isolate_home: bool = True,
+        data_dirs: Sequence[str | os.PathLike[str]] = (),
     ) -> None:
         self.root = Path(os.path.realpath(root))
         self.root.mkdir(parents=True, exist_ok=True)
         self.max_file_chars = max_file_chars
         self.max_output_chars = max_output_chars
         self.isolate_home = isolate_home
+        self.data_dirs = tuple(Path(os.path.realpath(folder)) for folder in data_dirs)
 
     def resolve(self, path: str) -> Path:
         """Return the absolute path of ``path`` and make sure that it is in the workspace.
@@ -159,19 +165,44 @@ class Workspace:
         target.write_text(content, encoding="utf-8")
         return self.relative(target)
 
+    def _data_file(self, path: str) -> Path | None:
+        """Return the absolute path of a file in a data folder, or ``None``."""
+        if not self.data_dirs or not isinstance(path, str) or not path.strip():
+            return None
+        candidate = Path(path.strip())
+        if not candidate.is_absolute():
+            return None
+        resolved = Path(os.path.realpath(candidate))
+        if any(folder == resolved or folder in resolved.parents for folder in self.data_dirs):
+            return resolved
+        return None
+
     def read(self, path: str, start_line: int = 1, max_lines: int = 400) -> str:
-        """Return lines of a text file, with the line range in the first line."""
-        target = self.resolve(path)
+        """Return lines of a text file, with the line range in the first line.
+
+        The file is in the workspace, or in a data folder (``data_dirs``). A file
+        of a data folder needs its absolute path. The function reads a large
+        file line by line, so the range can be in a file of many megabytes.
+        """
+        data_file = self._data_file(path)
+        target = data_file if data_file is not None else self.resolve(path)
         if not target.is_file():
             raise WorkspaceError(f"{path!r} is not a file")
+        first = max(1, start_line)
+        count = max(1, max_lines)
+        selected: list[str] = []
+        total = 0
         try:
-            lines = target.read_text(encoding="utf-8").splitlines()
+            with target.open(encoding="utf-8") as handle:
+                for total, line in enumerate(handle, start=1):
+                    if first <= total < first + count:
+                        selected.append(line.rstrip("\n"))
         except UnicodeDecodeError as exc:
             raise WorkspaceError(f"{path!r} is not a text file") from exc
-        first = max(1, start_line)
-        last = min(len(lines), first + max(1, max_lines) - 1)
-        body = _clip("\n".join(lines[first - 1 : last]), self.max_file_chars)
-        return f"[{self.relative(target)} lines {first}-{last} of {len(lines)}]\n{body}"
+        last = min(total, first + count - 1)
+        body = _clip("\n".join(selected), self.max_file_chars)
+        name = str(target) if data_file is not None else self.relative(target)
+        return f"[{name} lines {first}-{last} of {total}]\n{body}"
 
     def edit(self, path: str, old_text: str, new_text: str) -> str:
         """Replace one occurrence of ``old_text`` in a file.

@@ -41,3 +41,6 @@ checkpoints/
 .DS_Store
 .idea/
 .vscode/
+
+# Benchmark data that a command downloads (for example data/dabstep)
+/data/

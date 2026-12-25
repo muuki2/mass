@@ -83,6 +83,11 @@ class AgentConfig:
         isolate_home: Give commands a ``HOME`` in the workspace.
         error_retries: The number of new executions of an episode in which a
             model call failed.
+        data_dirs: Folders with the data of the tasks, which are not in the
+            workspaces. The ``read_file`` tool also reads a file of these
+            folders, by its absolute path. No file tool writes to them. A
+            command (``allow_exec``) reads each file that the process can read,
+            with or without this setting.
     """
 
     allow_exec: bool = False
@@ -97,6 +102,7 @@ class AgentConfig:
     summarize_threshold: int | None = 80
     isolate_home: bool = True
     error_retries: int = 1
+    data_dirs: tuple[str, ...] = ()
 
 
 @dataclass
@@ -297,7 +303,9 @@ class MultiAgentExecutor:
         config = self.config
         seed = episode.seed
         episode.final_answer, episode.error = "", ""
-        workspace = Workspace(episode.workspace, isolate_home=config.isolate_home)
+        workspace = Workspace(
+            episode.workspace, isolate_home=config.isolate_home, data_dirs=config.data_dirs
+        )
         recorder = TrajectoryRecorder(episode.trajectory, run_id=episode.episode_id)
         log = EventLog(episode.events)
         stop = threading.Event()

@@ -74,6 +74,8 @@ the Bradley-Terry order of the runs, and the selected checkpoint.
 | `test_sft.py` | The sampler, the schedule, the plan, checkpoint selection. |
 | `test_loop.py` | Algorithm 1 for two cycles, continued runs, the evaluation, the command. |
 | `test_analysis.py` | The behavioral audit and the information estimates. |
+| `test_benchmark.py` | The measurement with checked answers: trials, seeds, scores, files of answers. |
+| `test_dabstep.py` | The scoring function of DABstep, the families of questions, the split, the files. |
 
 ## What the offline tests do not show
 

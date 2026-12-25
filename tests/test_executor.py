@@ -345,6 +345,37 @@ def test_a_check_after_each_delegation_is_not_a_loop(tmp_path) -> None:
     assert episode.status == "completed" and episode.worker_calls == 5
 
 
+def test_an_agent_reads_the_data_folder_of_a_task(tmp_path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "manual.md").write_text("The fee is 7 euros.\n")
+    manual = str(data / "manual.md")
+
+    def policy(prompt, params):
+        step = tool_results(prompt)
+        if step == 0:
+            return tool_call("read_file", path=manual, start_line=1, max_lines=10)
+        if step == 1:
+            fee = "7" if "The fee is 7 euros." in prompt else "unknown"
+            return tool_call("write_file", path="answer.txt", content=fee)
+        if step == 2:
+            return tool_call("write_file", path=manual, content="changed")
+        return f"Done.{END}"
+
+    task = Task("fee", f"Read `{manual}` and write the fee to answer.txt.")
+    config = AgentConfig(data_dirs=(str(data),))
+    episode = MultiAgentExecutor(config).run(task, fake_model(policy), tmp_path / "ep")
+    assert episode.status == "completed"
+    assert (episode.workspace / "answer.txt").read_text() == "7"
+    assert (data / "manual.md").read_text() == "The fee is 7 euros.\n"  # The data did not change.
+    events = [(event["tool"], event["ok"]) for event in EventLog.read(episode.events)]
+    assert events == [("read_file", True), ("write_file", True), ("write_file", False)]
+
+    # Without the setting, the file tools stay in the workspace.
+    plain = MultiAgentExecutor().run(task, fake_model(policy), tmp_path / "plain")
+    assert (plain.workspace / "answer.txt").read_text() == "unknown"
+
+
 def test_the_context_limit_comes_from_the_capabilities_of_tinker() -> None:
     from types import SimpleNamespace
 

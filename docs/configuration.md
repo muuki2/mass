@@ -134,6 +134,7 @@ the tokens that packing saves.
 | `summarize_threshold` | 80 | The percentage of the context limit at which CAMEL replaces the history with a summary. |
 | `isolate_home` | true | Give commands a `HOME` in the workspace. |
 | `error_retries` | 1 | The number of new executions of an episode in which a model call failed. |
+| `data_dirs` | none | Folders with the data of the tasks, which are not in the workspaces. The `read_file` tool also reads their files, by an absolute path. No file tool writes to them. |
 
 When an agent gets near its context limit, CAMEL makes a summary of the history with one more
 model call, and the agent continues from the summary. The summary call is recorded. It is

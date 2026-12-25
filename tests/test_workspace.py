@@ -25,6 +25,46 @@ def test_file_operations_stay_in_the_workspace(tmp_path) -> None:
     assert not (tmp_path / "escape.txt").exists()
 
 
+def test_the_data_folders_of_a_task_are_read_only(tmp_path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "manual.md").write_text("".join(f"line {n}\n" for n in range(1, 1001)))
+    (tmp_path / "secret.txt").write_text("key")
+    (data / "link.txt").symlink_to(tmp_path / "secret.txt")
+    workspace = Workspace(tmp_path / "ws", data_dirs=[data])
+    manual = str(data / "manual.md")
+
+    # A file of a data folder needs its absolute path. The range is in the first line.
+    text = workspace.read(manual, start_line=998, max_lines=50)
+    header = f"[{data.resolve() / 'manual.md'} lines 998-1000 of 1000]"
+    assert text == f"{header}\nline 998\nline 999\nline 1000"
+    assert workspace.read(manual, 1, 2).endswith("lines 1-2 of 1000]\nline 1\nline 2")
+    with pytest.raises(WorkspaceError, match="not a file"):
+        workspace.read("manual.md")  # A relative path is a path in the workspace.
+    # No method writes to a data folder, and a link does not leave it.
+    for change in (
+        lambda: workspace.write(manual, "x"),
+        lambda: workspace.edit(manual, "line 1", "x"),
+        lambda: workspace.read(str(data / "link.txt")),
+        lambda: workspace.read(str(tmp_path / "secret.txt")),
+        lambda: workspace.read(str(data / ".." / "secret.txt")),
+    ):
+        with pytest.raises(WorkspaceError, match="outside the workspace"):
+            change()
+    assert (data / "manual.md").read_text().startswith("line 1\n")
+    assert workspace.files() == []  # The data files are not files of the workspace.
+
+    # Without data folders, the same path is outside the workspace.
+    with pytest.raises(WorkspaceError, match="outside the workspace"):
+        Workspace(tmp_path / "ws").read(manual)
+    # The read_file tool of an agent reads the file, and the event log has the call.
+    tools, log, _, _ = _tools(tmp_path, data_dirs=[data])
+    assert "line 3" in tools["read_file"](path=manual, start_line=3, max_lines=1)
+    assert is_error(tools["write_file"](path=manual, content="x"))
+    events = [(event["tool"], event["ok"]) for event in EventLog.read(log.path)]
+    assert events == [("read_file", True), ("write_file", False)]
+
+
 def test_a_link_out_of_the_workspace_is_refused(tmp_path) -> None:
     workspace = Workspace(tmp_path / "ws")
     secret = tmp_path / "secret.txt"
@@ -138,12 +178,12 @@ def test_the_fingerprint_changes_with_the_content(tmp_path) -> None:
     assert workspace_fingerprint(tmp_path) != first
 
 
-def _tools(tmp_path, *, allow_exec=False, limit=3):
+def _tools(tmp_path, *, allow_exec=False, limit=3, data_dirs=()):
     stop = threading.Event()
     guard = LoopGuard(limit, stop)
     log = EventLog(tmp_path / "events.jsonl")
     tools = file_tools(
-        Workspace(tmp_path / "ws"),
+        Workspace(tmp_path / "ws", data_dirs=data_dirs),
         actor="worker-01",
         role="Engineer",
         log=log,

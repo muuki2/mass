@@ -438,6 +438,9 @@ def test_the_configuration_loads_each_section(tmp_path) -> None:
     assert config.model == ModelSpec(BASE_MODEL)
     assert config.search.iterations == 2 and config.collect.candidates == 4
     assert config.agent.allow_exec and config.agent.loop_limit == 6
+    assert config.agent.data_dirs == ()
+    with_data = _config_data(tmp_path / "data", agent={"data_dirs": ["/work/data/context"]})
+    assert load_config(with_data).agent.data_dirs == ("/work/data/context",)
     assert config.external.seeds == (42, 43) and config.external.rollouts == 2
     settings = {"enable_thinking": False}
     sft = config.sft_config(BASE_MODEL, renderer=settings, resume_from="tinker://x/weights/y")

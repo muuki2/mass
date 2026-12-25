@@ -1,0 +1,66 @@
+# The DABstep experiment: one MASS round on 40 hard tasks of the DABstep benchmark, and a
+# measurement of the base model and of the trained model on 100 held-out tasks.
+# docs/dabstep.md has the protocol and the commands.
+#
+# WARNING: This run calls Tinker and costs money. The two limits below are hard:
+#   max_sample_tokens     all sampling of the run and of its measurements
+#   sft.max_train_tokens  the training
+# Run configs/dabstep-pilot.yaml first. It shows the tokens that one episode needs.
+#
+# The tasks run commands. Use the container, with the data folder as a read-only volume:
+#
+#   mass dabstep prepare --context-dir /work/data/dabstep/context
+#   docker run --rm -e TINKER_API_KEY -v "$PWD/runs:/work/runs" \
+#     -v "$PWD/data/dabstep:/work/data/dabstep:ro" \
+#     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+#     mass run configs/dabstep.yaml --stop-after plan --allow-exec
+
+run_dir: runs/dabstep
+tasks: data/dabstep/tasks.yaml
+name: mass-dabstep
+
+model:
+  # A model with reasoning that Tinker samples from. camel-tinker ran its live tests with it.
+  model: Qwen/Qwen4-35B-A3B
+  temperature: 0.6          # The sampling settings of the paper (Appendix C.5).
+  top_p: 0.95
+  top_k: 20
+  max_tokens: 8192
+  # The renderer of this model keeps the reasoning of the earlier turns in the prompt. CAMEL
+  # removes it. With this setting, the model gets it, and each conversation trains as one
+  # sequence. The base model and the trained model have the same setting.
+  send_reasoning: true
+
+generations: 1              # One MASS round: L0 -> L1.
+max_sample_tokens: 400000000
+max_concurrency: 8
+
+agent:
+  allow_exec: false         # Turn on with --allow-exec, in the container.
+  data_dirs: [/work/data/dabstep/context]
+  orchestrator_max_turns: 40
+  worker_max_turns: 30
+  max_worker_calls: 8
+  command_timeout_s: 120
+  max_command_timeout_s: 300
+  episode_timeout_s: 1800
+
+search:
+  iterations: 4             # I: proposals for each task. The paper uses 10.
+
+collect:
+  candidates: 6             # M: runs for each task. The paper uses 18.
+  selected: 4               # K: ranks 1 to 3 train, rank 4 validates.
+
+evaluator:
+  digest_chars: 12000
+
+sft:
+  # The plan (--stop-after plan) gives the exact number of tokens before the training.
+  max_train_tokens: 60000000
+  epochs: 2.0
+  eval_every: 20
+  checkpoint_ttl_seconds: 2592000   # The checkpoints expire after 30 days.
+
+external:
+  seed: 5000                # Trial i of each model samples with the seed 5000 + i - 1.

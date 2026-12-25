@@ -41,7 +41,7 @@ flowchart LR
 
 - **This is an independent implementation.** It does not use the code of the authors, and it
   is not a product of Sakana AI, UC Berkeley, CAMEL-AI.org or Thinking Machines.
-- **The code is tested offline.** 218 tests run the full loop with a scripted model and a fake
+- **The code is tested offline.** 279 tests run the full loop with a scripted model and a fake
   Tinker service: workflow search, teacher collection, the tournament, the dataset, training,
   checkpoint selection, a second cycle, and the evaluation. They also test what happens when
   a model call fails, when a limit stops a run, and when a run continues. The tests use the
@@ -76,6 +76,10 @@ flowchart LR
   trainer sends the next optimizer step to Tinker before the last step returns.
 - **A loop that you can try without cost.** `mass.testing` has a fake Tinker and a scripted
   model for all roles.
+- **A measurement on a benchmark with checked answers.** `mass benchmark` runs each model
+  alone on held-out tasks, in trials with matched seeds, and reports the accuracy and the
+  score for each output token. `mass dabstep prepare` makes the tasks of the DABstep
+  benchmark. See [The DABstep experiment](docs/dabstep.md).
 - **A container for the commands of the agents.** The Docker image runs the `mass` command as
   a user without rights. A command that the model writes cannot read the API key and cannot
   change the code. See [Docker](docs/docker.md).
@@ -274,6 +278,7 @@ has the full list.
 | [Configuration](docs/configuration.md) | All settings of a run, and the files of a run folder. |
 | [Cost and safety](docs/cost-and-safety.md) | What costs money, the limits, and command execution. |
 | [Analysis](docs/analysis.md) | The evaluation, the behavioral audit, and the workflow-information estimates. |
+| [The DABstep experiment](docs/dabstep.md) | A prepared experiment on a public data-analysis benchmark: the split, the measurement, the commands, and the cost. |
 | [Docker](docs/docker.md) | The image for the `mass` command, what it protects, and the checks in a container. |
 | [Development](docs/development.md) | The checks, the offline tests, and the fake Tinker. |
 
@@ -298,6 +303,11 @@ mass uses [camel-tinker](https://github.com/muuki2/camel-tinker),
 [Tinker SDK](https://tinker-docs.thinkingmachines.ai),
 [tinker-cookbook](https://github.com/thinking-machines-lab/tinker-cookbook), and the renderers
 of `tml-renderers`.
+
+[`dabstep_scorer.py`](src/mass/benchmarks/dabstep_scorer.py) is a port of the scoring function
+of [DABstep](https://huggingface.co/spaces/adyen/DABstep) (Egg et al., 2025), and the task
+prompt of the DABstep tasks is the prompt of its baseline agent. They have the license CC BY
+4.0.
 
 ## License
 
