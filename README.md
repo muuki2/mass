@@ -47,9 +47,12 @@ flowchart LR
   a model call fails, when a limit stops a run, and when a run continues. The tests use the
   real renderers and tokenizers of four Qwen models and of Inkling 2 Mini, which write
   reasoning and tool calls in four different formats.
-- **The code did not run on the Tinker service yet, and the results of the paper are not
-  reproduced here.** A run on Tinker costs money. Start with `configs/small.yaml`, and read
-  [Cost and safety](docs/cost-and-safety.md) first.
+- **A pilot ran on the Tinker service. The results of the paper are not reproduced here.**
+  The pilot of [the DABstep experiment](docs/dabstep.md#the-pilot) ran each step of the method
+  with the free tier of Inkling 2 Mini: the search, the teacher collection, the training and
+  the measurement. It is too small to show that a model improves. A run on Tinker can cost
+  money. Start with `configs/small.yaml`, and read [Cost and safety](docs/cost-and-safety.md)
+  first.
 
 ## What this implementation gives you
 

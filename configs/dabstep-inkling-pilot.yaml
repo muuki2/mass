@@ -54,7 +54,8 @@ evaluator:
 sft:
   max_train_tokens: 5000000
   epochs: 2.0
-  eval_every: 5
+  # A validation pass of the pilot has 0.8 million tokens. With 6, the plan has 4 passes.
+  eval_every: 6
   checkpoint_ttl_seconds: 604800    # The checkpoints expire after seven days.
 
 external:

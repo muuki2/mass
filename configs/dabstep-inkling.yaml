@@ -30,7 +30,10 @@ model:
   temperature: 0.6          # The sampling settings of the paper (Appendix C.5).
   top_p: 0.95
   top_k: 20
-  max_tokens: 8192
+  # The paper uses 32,768. The context of the free tier has no room for that. With 8,192,
+  # 3 of the 10 episodes of the trained model in the pilot stopped without an answer: one
+  # turn got to the limit.
+  max_tokens: 16384
   # The renderer of this model keeps the reasoning of the earlier turns in the prompt. CAMEL
   # removes it. With this setting, the model gets it, and each conversation trains as one
   # sequence. The base model and the trained model have the same setting.
@@ -50,7 +53,7 @@ agent:
   allow_exec: false         # Turn on with --allow-exec, in the container.
   data_dirs: [/work/data/dabstep/context]
   # 65,536 tokens, minus max_tokens, minus 2,048 for the tool definitions.
-  context_tokens: 55296
+  context_tokens: 47104
   orchestrator_max_turns: 40
   worker_max_turns: 30
   max_worker_calls: 8

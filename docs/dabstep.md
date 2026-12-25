@@ -4,9 +4,10 @@ This page describes an experiment that tests MASS on a benchmark that the paper 
 [DABstep](https://arxiv.org/abs/2506.23719) (Data Agent Benchmark for Multi-step Reasoning,
 Egg et al., 2025), a benchmark of payments-analytics questions from Adyen.
 
-> **Status: the experiment is prepared, and it did not run.** Each step is tested offline
-> with a scripted model, also in the container with the real data of the benchmark. No step
-> ran on Tinker. This page has no results.
+> **Status: the pilot ran on Tinker on 2026-12-25, with the free tier of Inkling 2 Mini. The
+> experiment did not finish.** See [The pilot](#the-pilot). The pilot shows that each step
+> operates on Tinker. It does not show a difference between the models. This page has no
+> results of the experiment.
 
 ## The question
 
@@ -118,7 +119,7 @@ the interval.
 - `send_reasoning` is on, because the renderer of this model keeps the earlier reasoning in
   the prompt, and CAMEL removes it. With the setting, each conversation trains as one
   sequence. See [Configuration](configuration.md#reasoning-in-the-history). The two models
-  have the same setting, so the comparison is fair. The pilot is the first run of this
+  have the same setting, so the comparison is fair. The pilot was the first run of this
   setting on Tinker.
 - [`configs/dabstep-inkling.yaml`](../configs/dabstep-inkling.yaml) runs the same experiment
   with the free tier of Inkling 2 Mini. See
@@ -321,6 +322,65 @@ What we do not know:
   `renderer: {effort: 0.7}` in the `model` section changes it for the two models. The
   documentation of Tinker says that a higher value tends to give more reasoning.
 
+## The pilot
+
+The pilot ran on 2026-12-25 with
+[`configs/dabstep-inkling-pilot.yaml`](../configs/dabstep-inkling-pilot.yaml): the free tier
+of Inkling 2 Mini, 4 training tasks, and the 10 tasks of the developer set with one trial.
+Each step ran on Tinker, in the container:
+
+| Step | Result | Time |
+| --- | --- | --- |
+| `L0` alone on the 10 tasks | 10 episodes, 3.2 million sampling tokens | 13 minutes |
+| Workflow search and teacher collection | 8 and 12 team episodes, 20.1 million sampling tokens. Each of the 4 tasks got a better workflow, and 2 or 3 teacher runs. | 1 hour 56 minutes |
+| Training | 18 steps, 4.7 million training tokens. The validation loss is 0.164 before the training and 0.158 at the selected step 6. | 6 minutes |
+| `L1` alone on the 10 tasks | 10 episodes, 2.8 million sampling tokens | 12 minutes |
+
+| Model | Correct | Easy | Hard | Answered | Output tokens for each task |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `L0` | 5 of 10 | 1 of 3 | 4 of 7 | 10 of 10 | 10,973 |
+| `L1` | 5 of 10 | 2 of 3 | 3 of 7 | 7 of 10 | 12,920 |
+
+**These numbers do not show a difference between the models.** The pilot has 10 tasks and
+one trial, and its training has 4 teacher runs. The interval of the accuracy difference is
+-30 to +30 percentage points.
+
+What the pilot shows:
+
+- **Each step operates on Tinker.** No model call failed, and no episode got to its time
+  limit, with 2 episodes at the same time.
+- **The base model is in a range that the experiment can measure**: 5 of 10 tasks.
+- **`send_reasoning` operates.** The 260 training turns are 27 windows, and the packing
+  saves 85% of the training tokens. 176 turns are the exact prompts and sampled tokens of the
+  records. 84 turns have a rewritten prompt. `mass` removes the workflow from the prompt of
+  the orchestrator.
+- **The usage report of Tinker has no cost for this model.** `AdminClient.get_billing_usage`
+  gave no event for the model ID of the free tier, for the hours of the pilot. This is not
+  a statement of Tinker. Look at the balance of your account.
+- **The limit of the output tokens matters.** 3 of the 10 episodes of `L1` stopped without
+  an answer, because one turn got to `max_tokens` (8,192). An episode stops when its
+  orchestrator gets to this limit. `L0` had no such turn in 168 turns when it worked alone,
+  and 6 in 1,174 turns in the teams. Thus `configs/dabstep-inkling.yaml` has
+  `max_tokens: 16384` and `agent.context_tokens: 47104`. The paper uses 32,768 output tokens.
+  The context of the free tier has no room for that.
+
+The numbers for the experiment, from the pilot:
+
+| Episode | Sampling tokens | Time |
+| --- | ---: | ---: |
+| A model alone, on a task of the developer set | 0.32 million | 2.6 minutes |
+| A team in the workflow search | 0.89 million | 7.1 minutes |
+| A team in the teacher collection | 1.05 million | 9.4 minutes |
+
+95% of the sampling tokens are prompt tokens. With these numbers, the experiment needs
+approximately 630 million sampling tokens: 200 search episodes, 240 teacher episodes and 600
+measurement episodes. That is more than the `max_sample_tokens` of the configuration (400
+million). It needs approximately 22 hours with 4 episodes at the same time, if the rate limit
+permits that. The training of the pilot has 0.18 million tokens for each teacher run and each
+epoch, and 0.2 million tokens for each validation run and each pass. Read the plan
+(`--stop-after plan`) before the training, and set `sft.eval_every` and
+`sft.max_train_tokens` then.
+
 ## What is tested
 
 - The scoring function is a port of the function of the leaderboard. It gives the same
@@ -336,10 +396,12 @@ What we do not know:
 
 ## What is not tested
 
-- No step ran on Tinker. We do not know the accuracy of the model on this benchmark.
+- The experiment did not finish. The pilot is too small to show a difference between the
+  models.
+- `Qwen/Qwen4-35B-A3B` did not run. The pilot used Inkling 2 Mini.
 - We did not give a file of answers to the leaderboard.
-- The pilot is the first run of `send_reasoning` on Tinker.
-- We did not use the free tier of Inkling 2 Mini. We do not know its rate limit.
+- We do not know the rate limit of the free tier of Inkling 2 Mini. The pilot ran 2 episodes
+  at the same time and did not get to it.
 - The context length of `Qwen/Qwen4-35B-A3B` on Tinker is 64K or 256K tokens, by the model
   ID. `mass` gets the length from Tinker when the run starts. We did not check which length
   this model name gives.

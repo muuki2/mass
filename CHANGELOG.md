@@ -11,7 +11,12 @@ This file records all important changes to this project. The format follows
 - `configs/dabstep-inkling.yaml` and `configs/dabstep-inkling-pilot.yaml`: the DABstep
   experiment with the free tier of Inkling 2 Mini on Tinker
   (`thinkingmachines/Inkling-2-Mini:peft:65536:free`). `docs/dabstep.md` has the conditions of
-  the free tier and what we do not know about it. The experiment did not run.
+  the free tier and what we do not know about it.
+- The pilot of the DABstep experiment ran on Tinker on 2026-12-25, with the free tier of
+  Inkling 2 Mini. This is the first run of the code on the service. Each step ran: the
+  measurement of the base model, the workflow search, the teacher collection, the training
+  with `send_reasoning`, and the measurement of the trained model. `docs/dabstep.md` has the
+  numbers. The pilot is too small to show a difference between the models.
 - The offline tests also use the renderer and the tokenizer of
   `thinkingmachines/Inkling-2-Mini` (`mass.testing.MODELS`). They run an episode, a context
   summary and a full MASS cycle in its format, and a cycle with the model ID of the free tier.
@@ -28,6 +33,9 @@ This file records all important changes to this project. The format follows
 
 - `configs/dabstep.yaml` has a validation pass each 50 steps, and not each 20 steps. A
   validation pass costs training tokens.
+- `configs/dabstep-inkling.yaml` has `max_tokens: 16384` and `agent.context_tokens: 47104`.
+  In the pilot, 3 of the 10 episodes of the trained model stopped without an answer at the
+  limit of 8,192 output tokens.
 
 ## [0.4.0] - 2026-12-25
 
