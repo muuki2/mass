@@ -1,0 +1,23 @@
+# Keep the build context small, and keep local files out of the images.
+.git
+.github
+.venv
+venv
+.env
+.env.*
+**/__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+build
+dist
+*.egg-info
+# Run output: workspaces, recorded trajectories, datasets, judgments.
+runs
+logs
+camel_logs
+context_files
+*.log
+*.jsonl
+# The paper is on arXiv (2610.12176).
+*.pdf

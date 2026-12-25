@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Each Monday at 06:00 UTC. A new version of a dependency can break the
+    # package although the code did not change.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -26,9 +31,12 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          # CPU-only torch keeps the install small; tinker-cookbook needs torch.
+          # CPU-only torch keeps the install small. The renderers and tinker-cookbook
+          # need torch.
           pip install --index-url https://download.pytorch.org/whl/cpu torch
+          # pyproject.toml takes camel-tinker from its repository, so pip needs git.
           pip install -e ".[dev]"
+          pip list | grep -iE "^(camel-ai|camel-tinker|tinker|tinker-cookbook|tml-renderers|openai|pydantic|torch|mcp) "
 
       - name: Ruff
         run: |
@@ -57,3 +65,28 @@ jobs:
           HTTPS_PROXY: http://127.0.0.1:9
           NO_PROXY: ""
         run: python examples/offline_demo.py --generations 1
+
+  docker:
+    # The Dockerfile is a part of the documentation. This job makes sure that the two
+    # images build, that the checks pass in a container that has no network, and that
+    # the command starts.
+    name: checks and command in the Docker images (no network)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the checks image
+        run: docker build --target checks -t mass-checks .
+
+      - name: Run the checks
+        run: docker run --rm --network none mass-checks
+
+      - name: Build the command image
+        run: docker build -t mass .
+
+      - name: Run the command and the offline demo
+        run: |
+          docker run --rm --network none mass --help
+          docker run --rm --network none --read-only --tmpfs /tmp \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint python mass /app/examples/offline_demo.py --generations 1 --out /tmp/demo
