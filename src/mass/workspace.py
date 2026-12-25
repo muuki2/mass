@@ -12,11 +12,15 @@ virtual machine if you do not trust the model.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import fnmatch
 import hashlib
 import os
 import signal
 import subprocess
+import sys
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +28,7 @@ __all__ = [
     "CommandResult",
     "Workspace",
     "WorkspaceError",
+    "protect_process",
     "workspace_digest",
     "workspace_fingerprint",
 ]
@@ -31,6 +36,15 @@ __all__ = [
 # Environment variables that a command gets. All other variables stay out,
 # and thus API keys in the environment of the parent process stay out too.
 _ENV_ALLOWLIST = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "TZ", "SHELL")
+
+_STOP_GROUP_S = 1.0
+"""The longest time to stop the processes that a command leaves, in seconds."""
+
+_READ_OUTPUT_S = 5.0
+"""The longest time to read the rest of the output after a command ended, in seconds."""
+
+_PR_SET_DUMPABLE = 4
+"""The ``prctl`` option that sets if other processes of the user can read a process."""
 
 _SKIP_DIRS = frozenset(
     {".git", ".home", ".venv", "venv", "__pycache__", "node_modules", ".mypy_cache", ".cache"}
@@ -212,7 +226,9 @@ class Workspace:
         other variable of the parent process. Thus it does not get API keys
         from the environment. The time limit stops the command and the
         processes that it started. When the command ends, the function also
-        stops the processes that the command left in the background.
+        stops the processes that the command left in the background. Thus a
+        command that starts a process in the background returns when its
+        shell ends, with the output up to that time.
         """
         if not command.strip():
             raise WorkspaceError("the command is empty")
@@ -224,28 +240,84 @@ class Workspace:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
             start_new_session=True,
         )
+        assert process.stdout is not None
+        descriptor = process.stdout.fileno()
+        chunks: list[bytes] = []
+
+        def read_output() -> None:
+            # A thread reads the output, so that the command does not wait for a full pipe.
+            with contextlib.suppress(OSError, ValueError):
+                while chunk := os.read(descriptor, 65536):
+                    chunks.append(chunk)
+
+        reader = threading.Thread(target=read_output, daemon=True)
+        reader.start()
 
         def stop_group() -> None:
-            # Also stop the processes that the command left in the background.
+            # Stop the processes that the command left in the background. A process that
+            # is in a fork when the signal arrives can survive it. Thus the function sends
+            # the signal again until the group has no process, for one second at most.
+            deadline = time.monotonic() + _STOP_GROUP_S
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                while True:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    # If this process is the first process of a container, the stopped
+                    # processes become its children. They stay in the group until it
+                    # collects them.
+                    with contextlib.suppress(ChildProcessError):
+                        while os.waitpid(-process.pid, os.WNOHANG)[0]:
+                            pass
+                    if time.monotonic() >= deadline:
+                        return
+                    time.sleep(0.002)
+
+        # The function waits for the shell, not for the end of the output. A process in
+        # the background can hold the output open after the shell ended.
+        timed_out = False
+        try:
+            process.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            timed_out = True
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
-
-        try:
-            output, _ = process.communicate(timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            stop_group()
-            try:
-                output, _ = process.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                # A process that left the group holds the pipe open. Do not wait for it.
-                output = ""
-            return CommandResult(None, _clip(output or "", self.max_output_chars), timed_out=True)
+            process.wait()
         stop_group()
-        return CommandResult(process.returncode, _clip(output or "", self.max_output_chars))
+        # The output ends when the last process of the group ended. A process that left
+        # the group holds the output open: do not wait for it.
+        reader.join(timeout=_READ_OUTPUT_S)
+        if not reader.is_alive():
+            process.stdout.close()
+        output = _clip(b"".join(chunks).decode("utf-8", "replace"), self.max_output_chars)
+        if timed_out:
+            return CommandResult(None, output, timed_out=True)
+        return CommandResult(process.returncode, output)
+
+
+def protect_process() -> bool:
+    """Keep the environment and the memory of this process from the commands of the agents.
+
+    On Linux, a process can read the environment of each process of its user in
+    ``/proc``. The Tinker API key is in the environment of the MASS process.
+    Thus a command of an agent could read the key there, although
+    :meth:`Workspace.run` does not give the key to the command.
+
+    The function makes this process not dumpable (``prctl(PR_SET_DUMPABLE, 0)``).
+    Then only the root user can read its environment and its memory. The
+    processes that it starts are not changed.
+
+    Returns:
+        ``True`` if the protection is on. ``False`` on a system that is not
+        Linux, where the function does nothing.
+    """
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        return bool(libc.prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0) == 0)
+    except (OSError, AttributeError):
+        return False
 
 
 def _digest_order(path: str) -> tuple[int, int, str]:

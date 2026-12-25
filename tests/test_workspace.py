@@ -1,9 +1,16 @@
+import sys
 import threading
 
 import pytest
 
 from mass.tools import ERROR_PREFIX, EventLog, LoopGuard, file_tools, is_error
-from mass.workspace import Workspace, WorkspaceError, workspace_digest, workspace_fingerprint
+from mass.workspace import (
+    Workspace,
+    WorkspaceError,
+    protect_process,
+    workspace_digest,
+    workspace_fingerprint,
+)
 
 
 def test_file_operations_stay_in_the_workspace(tmp_path) -> None:
@@ -71,6 +78,26 @@ def test_a_command_stops_at_its_time_limit(tmp_path) -> None:
     assert not result.ok
     assert "start" in result.output
     assert "end" not in result.output
+
+
+def test_a_background_process_that_holds_the_output_does_not_hold_the_command(tmp_path) -> None:
+    import time
+
+    # The process in the background has the output of the command. The command returns
+    # when its shell ends, with the exit code of the shell.
+    start = time.monotonic()
+    result = Workspace(tmp_path).run("(sleep 30; echo late) & echo started; exit 4", timeout_s=20)
+    assert time.monotonic() - start < 5
+    assert (result.exit_code, result.timed_out) == (4, False)
+    assert "started" in result.output and "late" not in result.output
+
+
+def test_a_command_can_write_much_output_and_bytes_that_are_not_text(tmp_path) -> None:
+    workspace = Workspace(tmp_path, max_output_chars=100_000)
+    # More than the size of a pipe: the command does not wait for a reader.
+    result = workspace.run("head -c 300000 /dev/zero | tr '\\0' 'a'; printf '\\377\\376 end'")
+    assert result.ok and result.output.count("a") > 50_000
+    assert result.output.endswith(" end")
 
 
 def test_long_output_keeps_its_start_and_its_end(tmp_path) -> None:
@@ -194,18 +221,65 @@ def test_the_file_list_of_a_digest_has_a_limit(tmp_path) -> None:
 
 
 def test_a_command_does_not_leave_processes_in_the_background(tmp_path) -> None:
-    import subprocess
+    import os
     import time
 
     workspace = Workspace(tmp_path)
-    result = workspace.run("(sleep 73; echo late > late.txt) > /dev/null 2>&1 & echo started")
-    assert result.ok and "started" in result.output
-    time.sleep(0.3)
-    survivors = subprocess.run(
-        ["pgrep", "-fx", "sleep 73"], capture_output=True, text=True, check=False
-    ).stdout.split()
-    assert survivors == []
+    # A process that is in a fork when the group gets the signal can survive one signal.
+    # Thus the test repeats the command: one signal left a process in 1 of 12 runs.
+    for _ in range(40):
+        result = workspace.run("(sleep 73; echo late > late.txt) > /dev/null 2>&1 & echo $$")
+        assert result.ok
+        group = int(result.output)  # The shell is the first process of its group.
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                os.killpg(group, 0)
+            except ProcessLookupError:
+                break  # The group has no process.
+            except PermissionError:
+                pass  # macOS: the group has only processes that ended.
+            assert time.monotonic() < deadline, "a background process is still in the group"
+            time.sleep(0.01)
     assert not (workspace.root / "late.txt").exists()
+
+
+def test_the_protection_is_on_only_on_linux() -> None:
+    # On Linux, the call changes this test process. That has no effect on the other tests.
+    assert protect_process() is sys.platform.startswith("linux")
+
+
+_READ_PARENT_ENVIRONMENT = """
+import sys
+from mass.workspace import Workspace, protect_process
+
+workspace = Workspace(sys.argv[1])
+# The parent of the shell of a command is this process. /proc has its start environment.
+before = workspace.run("cat /proc/$PPID/environ")
+print("before:", before.ok, "tml-secret" in before.output)
+print("protected:", protect_process())
+after = workspace.run("cat /proc/$PPID/environ")
+print("after:", after.ok, "tml-secret" in after.output, "Permission denied" in after.output)
+print("inherited:", "tml-secret" in workspace.run("env").output)
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc is a Linux interface")
+def test_a_command_cannot_read_the_environment_of_the_mass_process(tmp_path) -> None:
+    import os
+    import subprocess
+
+    # A new process, because the protection stays on for the life of a process.
+    environment = {**os.environ, "TINKER_API_KEY": "tml-secret-for-the-test"}
+    output = subprocess.run(
+        [sys.executable, "-c", _READ_PARENT_ENVIRONMENT, str(tmp_path)],
+        env=environment, capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    # Without the protection, a command reads the key in /proc.
+    assert "before: True True" in output
+    assert "protected: True" in output
+    assert "after: False False True" in output
+    assert "inherited: False" in output  # A command does not get the key in its environment.
 
 
 def test_the_loop_guard_can_forget_the_last_call_of_an_actor(tmp_path) -> None:

@@ -14,7 +14,10 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
+import signal
 import sys
+import threading
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -27,12 +30,21 @@ from .evaluate import evaluate_run
 from .loop import STAGES, MassRun
 from .models import SamplingBudgetExceeded
 from .search import SearchResult
+from .workspace import protect_process
 
 __all__ = ["main"]
 
 EXEC_WARNING = (
     "WARNING: agent.allow_exec is on. The agents run shell commands that the model writes, on "
     "this machine. Use a container or a virtual machine."
+)
+
+CONTAINER_ENV = "MASS_IN_CONTAINER"
+"""The image of the Dockerfile sets this environment variable."""
+
+CONTAINER_EXEC_NOTE = (
+    "agent.allow_exec is on. The agents run shell commands that the model writes, in this "
+    "container. The commands can use the network and each file that the container can write."
 )
 
 
@@ -99,7 +111,8 @@ def _config(args: argparse.Namespace) -> MassConfig:
     if getattr(args, "allow_exec", False):
         config = replace(config, agent=replace(config.agent, allow_exec=True))
     if config.agent.allow_exec:
-        print(EXEC_WARNING, file=sys.stderr)
+        in_container = os.environ.get(CONTAINER_ENV) == "1"
+        print(CONTAINER_EXEC_NOTE if in_container else EXEC_WARNING, file=sys.stderr)
     return config
 
 
@@ -215,9 +228,15 @@ def _status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _interrupt(signum: int, frame: Any) -> None:
+    raise KeyboardInterrupt
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the ``mass`` command and return its exit code."""
     args = _parser().parse_args(argv)
+    # On Linux, the commands of the agents cannot read the API key of this process.
+    protect_process()
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -232,7 +251,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         "audit": _audit,
         "infoflow": _infoflow,
     }
-    return handlers[args.command](args)
+    # `docker stop` sends SIGTERM. The run then stops as it stops for Ctrl-C, and it
+    # saves its state. The first process of a container ignores a signal without a handler.
+    # Only the main thread can set a handler.
+    main_thread = threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGTERM, _interrupt) if main_thread else None
+    try:
+        return handlers[args.command](args)
+    finally:
+        if main_thread:
+            signal.signal(signal.SIGTERM, previous)
 
 
 if __name__ == "__main__":
