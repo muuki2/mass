@@ -6,6 +6,17 @@ This file records all important changes to this project. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `mass benchmark` counted an episode in which a model call failed as a wrong answer. Such an
+  episode now has no score. The report gives the number of these episodes and says that the
+  measurement is not complete, and the same command executes them again.
+
+### Changed
+
+- `configs/dabstep.yaml` has a validation pass each 50 steps, and not each 20 steps. A
+  validation pass costs training tokens.
+
 ## [0.4.0] - 2026-12-25
 
 This version adds a measurement on a benchmark with checked answers, and it prepares an

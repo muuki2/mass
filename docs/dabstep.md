@@ -85,6 +85,9 @@ in the held-out tasks, with a different merchant or month. The split of this exp
   the two models.
 - The answer of an episode is the text of `answer.txt`. An episode without this file has a
   wrong answer. An episode that a limit stopped stays in the result.
+- An episode in which a call to Tinker failed has no score. The report gives the number of
+  these episodes, and the same command executes them again. Thus an error of the service is
+  not a wrong answer of a model.
 - The accuracy of a trial is the fraction of correct answers. The report gives the mean and
   the sample standard deviation of the three trial values.
 - The report gives the output tokens for each task, and the score for each output token as a

@@ -59,7 +59,9 @@ sft:
   # The plan (--stop-after plan) gives the exact number of tokens before the training.
   max_train_tokens: 60000000
   epochs: 2.0
-  eval_every: 20
+  # A validation pass sends all validation windows to Tinker, at the price of training
+  # tokens. The plan gives the number of passes and their tokens.
+  eval_every: 50
   checkpoint_ttl_seconds: 2592000   # The checkpoints expire after 30 days.
 
 external:

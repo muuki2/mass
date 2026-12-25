@@ -10,6 +10,8 @@ for a benchmark whose answers a function can check:
 * The answer of an episode is the text of a file in its workspace. An episode
   without this file has no answer, and no answer is a wrong answer. Thus an
   episode that a limit stopped stays in the result.
+* An episode in which a model call failed is not a result of the model. It has
+  no score, the report counts it, and the next call executes it again.
 * The score of a trial is the fraction of correct answers. The report gives
   the mean and the sample standard deviation of the trial scores, the output
   tokens for each task, and the score for each output token as a ratio to the
@@ -235,7 +237,10 @@ def _benchmark(
                 official = (task_scores or {}).get(submission, {})
                 correct: bool | None = None
                 source = ""
-                if task.task_id in official:
+                if episode.status == "error":
+                    # The service failed, not the model. The next call runs the episode again.
+                    source = "error"
+                elif task.task_id in official:
                     correct, source = official[task.task_id], "leaderboard"
                 elif references is not None and task.task_id in references:
                     # No answer file is a wrong answer. An empty file is an answer.
@@ -324,6 +329,7 @@ def _summary(rows: Sequence[Mapping[str, Any]], trials: int) -> dict[str, Any]:
         "episodes": len(rows),
         "answered": sum(1 for row in rows if row["answered"]),
         "completed": sum(1 for row in rows if row["status"] == "completed"),
+        "errors": sum(1 for row in rows if row["status"] == "error"),
         "accuracy": _stats(accuracy),
         "output_tokens_per_task": _stats(tokens),
         "prompt_tokens_per_task": statistics.fmean(row["prompt_tokens"] for row in rows),
@@ -370,15 +376,20 @@ def _report(
     for by_model in results.values():
         for summary in by_model.values():
             del summary["task_accuracy"]
-    unscored = sorted({row["task_id"] for row in rows if row["correct"] is None})
+    unscored = sorted(
+        {row["task_id"] for row in rows if row["correct"] is None and row["status"] != "error"}
+    )
     return {
+        "failed_episodes": sum(1 for row in rows if row["status"] == "error"),
         "trials": trials,
         "tasks": len(tasks),
         "groups": {
             group: sum(1 for t in tasks if (t.domain or t.split) == group) for group in groups
         },
         "unscored_tasks": len(unscored),
-        "score_sources": sorted({row["score_source"] for row in rows if row["score_source"]}),
+        "score_sources": sorted(
+            {row["score_source"] for row in rows if row["score_source"] not in ("", "error")}
+        ),
         "results": results,
     }
 
@@ -403,6 +414,13 @@ def _markdown(report: Mapping[str, Any]) -> str:
     for name, model in report["models"].items():
         lines.append(f"- {name}: `{model}`")
     lines.append("")
+    if report["failed_episodes"]:
+        lines += [
+            f"**The measurement is not complete: {report['failed_episodes']} episodes ended "
+            "with an error of a model call.** They have no score, and they are not in the "
+            "numbers below. Give the command again to execute them again.",
+            "",
+        ]
     if report["unscored_tasks"]:
         lines += [
             f"**{report['unscored_tasks']} tasks have no score.** Their correct answers are not "

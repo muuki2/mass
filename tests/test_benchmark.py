@@ -223,6 +223,47 @@ def test_the_benchmark_can_run_other_tasks_with_another_scorer(trained) -> None:
         run_benchmark(run, tasks=[])
 
 
+def test_an_episode_with_a_failed_model_call_is_not_a_wrong_answer(trained) -> None:
+    run, models = trained
+    tasks = [
+        Task("e1", "QUIZ: add 5 and 10.", split="test"),
+        Task("e2", "QUIZ: add 6 and 10.", split="test"),
+    ]
+    references = {"e1": ["15"], "e2": ["16"]}
+    client = models.clients[run.model_specs[1].model]
+    working = client.policy
+
+    def outage(prompt, params):
+        if "add 6 and 10" in prompt:
+            raise ConnectionError("the service is not available")
+        return working(prompt, params)
+
+    client.policy = outage
+    try:
+        report = run_benchmark(run, tasks=tasks, trials=1, name="outage", references=references)
+    finally:
+        client.policy = working
+    # The failed episode has no score. It is not a wrong answer of the trained model.
+    assert report["failed_episodes"] == 1 and report["unscored_tasks"] == 0
+    summary = report["results"]["all"]["L1"]
+    assert (summary["errors"], summary["scored_tasks"]) == (1, 1)
+    assert summary["accuracy"]["trials"] == [1.0]
+    text = (run.run_dir / "outage" / "report.md").read_text()
+    assert "**The measurement is not complete: 1 episodes ended with an error" in text
+    rows = [json.loads(line) for line in (run.run_dir / "outage" / "answers.jsonl").open()]
+    failed = [row for row in rows if row["status"] == "error"]
+    assert len(failed) == 1
+    assert (failed[0]["model"], failed[0]["task_id"], failed[0]["correct"]) == ("L1", "e2", None)
+
+    # The next call executes only the failed episode again.
+    calls = models.calls
+    report = run_benchmark(run, tasks=tasks, trials=1, name="outage", references=references)
+    assert report["failed_episodes"] == 0 and models.calls == calls + 2
+    assert report["results"]["all"]["L1"]["accuracy"]["trials"] == [1.0]
+    assert report["results"]["all"]["L1"]["scored_tasks"] == 2
+    assert "not complete" not in (run.run_dir / "outage" / "report.md").read_text()
+
+
 def test_answers_and_references_are_read_from_files(tmp_path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
