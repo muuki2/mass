@@ -81,15 +81,14 @@ flowchart LR
 
 ## Install
 
-You need Python 3.11 or later, and `git`.
+You need Python 3.11 or later.
 
 ```bash
 pip install "mass-rsi @ git+https://github.com/muuki2/mass"
 ```
 
-mass needs camel-tinker 0.3.0, which uses the renderers of the `tml-renderers` package.
-PyPI does not have this version yet. Thus the installation takes camel-tinker from its
-repository, at a fixed commit.
+mass needs camel-tinker 0.3.0 or later, which uses the renderers of the `tml-renderers`
+package.
 
 For development:
 

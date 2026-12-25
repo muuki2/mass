@@ -6,6 +6,12 @@ This file records all important changes to this project. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- camel-tinker 0.3.0 is on PyPI. The requirement is `camel-tinker>=0.3.0`. Version 0.2.0
+  took camel-tinker from its repository, at a fixed commit. The installation and the Docker
+  images no longer need `git`.
+
 ## [0.2.0] - 2026-12-25
 
 This version changes mass to camel-tinker 0.3.0, which uses the renderers of the
