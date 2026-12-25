@@ -29,7 +29,7 @@ A run has one YAML file. `mass run CONFIG` reads it. An unknown setting is an er
 | --- | --- | --- |
 | `model` | required | A Tinker base model, or a `tinker://` sampler checkpoint. |
 | `base_model` | from Tinker | The base model of a checkpoint. |
-| `renderer_name` | recommended | The tinker-cookbook renderer. Sampling and training use the same renderer. |
+| `renderer` | the default renderer | The settings of the renderer, as a mapping. See [The renderer](#the-renderer). |
 | `platform` | `tinker` | A CAMEL platform name for a model that is not on Tinker, for example an external judge. |
 | `temperature` | 0.6 | The values of Appendix C.5. |
 | `top_p` | 0.95 | |
@@ -38,6 +38,44 @@ A run has one YAML file. `mass run CONFIG` reads it. An unknown setting is an er
 | `timeout` | none | The time in seconds to wait for one response. |
 | `params` | none | For a model of another platform: the request settings that CAMEL sends. Such a model gets only these settings, and not the sampling settings above. |
 | `send_seed` | false | For a model of another platform: also send the seed. Set it only if the platform has a `seed` setting. |
+
+### The renderer
+
+A renderer changes a conversation into the tokens of a model, and it reads the response of the
+model. The renderers come from the `tml-renderers` package. Each base model has a default
+renderer. A model that `tml-renderers` does not know needs a complete renderer config from you.
+
+`renderer` names only the settings that you change. The other settings are the settings of
+the default renderer of the model:
+
+```yaml
+model:
+  model: Qwen/Qwen3.5-4B
+  renderer:
+    enable_thinking: false   # The model writes no reasoning.
+```
+
+| Model | Default settings |
+| --- | --- |
+| `Qwen/Qwen3-8B` | `renderer: Qwen3`, `strip_thinking_from_history: true`, `support_thinking: true`, `prefix_empty_thinking: false`, `vision: false` |
+| `Qwen/Qwen3.5-4B` | `renderer: Qwen35`, `strip_thinking_from_history: true`, `enable_thinking: true` |
+| `Qwen/Qwen3.8-27B` | `renderer: Qwen38`, `reasoning_effort: xhigh`, `support_thinking: true`, `strip_thinking_from_history: false` |
+| `Qwen/Qwen4-35B-A3B` | `renderer: Qwen4`, `reasoning_effort: high`, `support_thinking: true`, `strip_thinking_from_history: false` |
+
+These are the settings of `tml-renderers` 0.5.3. To see the settings of a model:
+
+```bash
+python -c "from mass import resolve_renderer; print(resolve_renderer('Qwen/Qwen3.5-4B').to_config())"
+```
+
+- The run checks the settings when it reads the configuration, before a call to Tinker. A
+  wrong setting is an error that names the correct settings.
+- Sampling and training use the same renderer. The run gives the settings to the fine-tuning,
+  and the trained checkpoint keeps the complete settings in `state.json`. Thus `sft` has no
+  `renderer` setting.
+- A renderer name, for example `renderer_name: qwen3_5_disable_thinking`, is from mass 0.1. It
+  is an error now.
+- A renderer without reasoning needs fewer training tokens. See [Method](method.md#windows).
 
 ## `agent`
 

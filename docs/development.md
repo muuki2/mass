@@ -15,18 +15,42 @@
    ```
 
 CI runs the same checks on Python 3.11, 3.12 and 3.13, and then the offline demo. In CI, the
-tests cannot connect to the network.
+tests cannot connect to the network. CI also runs each week, to find a new version of a
+dependency that breaks the package.
+
+A deprecation warning for the code of mass or for the tests is an error in the tests.
+tinker-cookbook removes a deprecated name one minor version after it starts to warn. Thus the
+tests fail before the name is removed.
+
+## The checks in Docker
+
+The `checks` target of the `Dockerfile` makes a clean Linux environment with the newest
+versions of the dependencies:
+
+```bash
+docker build --target checks -t mass-checks .
+docker run --rm --network none mass-checks
+```
+
+The container runs the same four checks and one cycle of the offline demo, without a network.
+[Docker](docker.md) tells more, also about the image for the `mass` command.
 
 ## The offline tests
 
 The tests do not use the network and need no API key. [`mass.testing`](../src/mass/testing.py)
 has the stand-ins:
 
-- **A tokenizer** with one token for each byte and one token for each Qwen chat marker. The
-  real tinker-cookbook Qwen3 renderer works with it. Thus the tests use the real rendering code
-  of camel-tinker, with the real loss masks and the real prompt fingerprints.
+- **The real renderers.** The tests use the renderers of `tml-renderers`, and each renderer
+  contains its real tokenizer. Thus the tests need no download, and they use the real
+  rendering code of camel-tinker, with the real loss masks and the real prompt fingerprints.
 - **`PolicySamplingClient`**: a Tinker sampling client that gets each completion from a
-  function. The function gets the text of the prompt.
+  function. The function gets the text of the prompt. It writes the completion in the format
+  of Qwen3. For a different model, the client changes the completion into the format of
+  that model.
+- **`MODELS`**: the four models that the fakes can play: `Qwen/Qwen3-8B`, `Qwen/Qwen3.5-4B`,
+  `Qwen/Qwen3.8-27B` and `Qwen/Qwen4-35B-A3B`. They write reasoning and tool calls in three
+  different formats. The tests run an episode, a context summary and a full MASS cycle with
+  each of them.
 - **`FakeServiceClient`** and **`FakeTrainingClient`**: they record each training call. A test
   can set the validation loss of each pass, and thus decide which checkpoint is the best.
 - **`team_policy`**: a function that plays all roles. The orchestrator calls an engineer and a
@@ -57,8 +81,10 @@ the Bradley-Terry order of the runs, and the selected checkpoint.
   `forward`, `save_weights_for_sampler`, `save_state`, `create_training_client_from_state`,
   `sample`), with the same arguments.
 - **They do not show that a model improves.** The scripted model does not learn.
-- **They use one renderer**, `qwen3`. For a different model, read the training plan before you
-  train: it gives the number of turns that are exact.
+- **They use the renderers of four Qwen models.** For a different model, read the training
+  plan before you train: it gives the number of turns that are exact.
+- **They do not show that the prompt of a renderer is the prompt that the model expects.**
+  That is the work of `tml-renderers` and of the live tests of camel-tinker.
 
 Before a first run on the service, run `mass run configs/small.yaml --stop-after plan` and read
 the plan.

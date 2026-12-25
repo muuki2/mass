@@ -15,6 +15,11 @@ name: mass-small
 model:
   model: Qwen/Qwen3.5-4B   # A chat model with tool support that Tinker samples from.
   max_tokens: 4096
+  # The settings of the renderer. Without them, the model has its default renderer, which
+  # has reasoning. Without reasoning, each conversation trains as one sequence, which needs
+  # fewer training tokens. It also changes what the model writes. See docs/configuration.md.
+  # renderer:
+  #   enable_thinking: false
 
 generations: 1
 max_sample_tokens: 6000000

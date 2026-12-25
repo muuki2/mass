@@ -6,6 +6,103 @@ This file records all important changes to this project. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
+This version changes mass to camel-tinker 0.3.0, which uses the renderers of the
+`tml-renderers` package. tinker-cookbook 0.9.0 warns that version 0.10 removes the renderers
+that camel-tinker 0.2 uses. This version also adds a Docker image for the `mass` command.
+
+This version changes the configuration and the API. Read "Changed" before you upgrade.
+
+### Changed
+
+- **The renderers come from `tml-renderers`.** The requirements are camel-tinker 0.3.0,
+  `tinker-cookbook>=0.9` and `torch>=2.11`. mass imports no name that tinker-cookbook 0.9.0
+  marks as deprecated.
+  - PyPI does not have camel-tinker 0.3.0 yet. Thus `pyproject.toml` takes camel-tinker from
+    its repository, at the commit `48fe5c8`. The installation needs `git`.
+  - A renderer contains its tokenizer. Thus a run and a training plan need no download from
+    Hugging Face.
+  - A base model that `tml-renderers` does not know needs a complete renderer config.
+- **`renderer` replaces `renderer_name`.** A renderer has settings, not a name. Change your
+  configuration and your code as follows:
+
+  | Version 0.1 | Version 0.2 |
+  | --- | --- |
+  | `model: {renderer_name: qwen3_5_disable_thinking}` | `model: {renderer: {enable_thinking: false}}` |
+  | `ModelSpec(..., renderer_name=...)` | `ModelSpec(..., renderer={...})` |
+  | `SFTConfig(..., renderer_name=...)` | `SFTConfig(..., renderer=...)` |
+  | `plan.renderer_name`, `result.renderer_name` | `plan.renderer_config`, `result.renderer_config` |
+  | `TinkerModel(spec, renderer=...)`, `model.renderer_name` | `TinkerModel(spec)`, `model.renderer`, `model.renderer_config` |
+  | `train_sft(..., renderer=...)`, `MassRun(..., renderer=...)` | `SFTConfig(..., renderer=...)` |
+  | `render_windows(..., renderer_name=...)` | `render_windows(...)` |
+
+  - The settings name only what you change. The other settings come from the default
+    renderer of the base model (`resolve_renderer`).
+  - `renderer_name` in a configuration is an error that tells you the new form.
+  - `sft.renderer` in a configuration is an error. The run gives the renderer of the model to
+    the fine-tuning.
+- **The run folder.** A model in `state.json` has `renderer` with the complete settings. It
+  had `renderer_name`. The records of camel-tinker 0.3 have a renderer config, and the records
+  of version 0.2 have a name. Training renders the turns of a version 0.2 record again from
+  text, and the plan counts them as not exact. Thus start a new run folder.
+- **The prompts.** The new renderers do not write each prompt as the old renderers wrote it.
+  The changelog of camel-tinker 0.3.0 has the list. For example, `Qwen/Qwen3.5-4B` now
+  declares a tool in the OpenAI form.
+- **The renderer settings are checked when the configuration loads.** A model without a
+  renderer, or a wrong setting, stops the run before a call to Tinker.
+- **A command returns when its shell ends.** A process that the command left in the background
+  no longer holds the command until its time limit. `Workspace.run` stops that process and
+  returns the exit code of the shell.
+- `mass.testing`: `fake_tokenizer`, `fake_renderer` and `RENDERER_NAME` are removed. The fakes
+  use the real renderers. `BASE_MODEL` is `Qwen/Qwen3-8B`.
+
+### Added
+
+- A `Dockerfile` with two images. The `runtime` image runs the `mass` command as a user
+  without rights, for runs with `agent.allow_exec`. The `checks` image runs lint, the type
+  check, the tests and the offline demo. CI builds the two images and runs the checks in a
+  container that has no network. See `docs/docker.md`.
+- `protect_process`: on Linux, the `mass` command makes its process not readable for other
+  processes of the user. Thus a command of an agent cannot read the API key from the
+  environment of the `mass` process in `/proc`.
+- The `mass` command stops for `SIGTERM` as it stops for Ctrl-C. Thus `docker stop` saves the
+  state of a run.
+- `resolve_renderer`: the renderer of a base model with the settings that you give.
+- Offline tests with the real renderers and tokenizers of four models (`mass.testing.MODELS`):
+  Qwen3, Qwen3.5, Qwen3.8 and Qwen4. The tests run an episode, a context summary and a full
+  MASS cycle in each format. `examples/offline_demo.py --model` selects the model.
+- CI runs each week. A deprecation warning for the code of mass or for the tests is an error
+  in the tests.
+
+### Fixed
+
+- A command that started a process in the background could leave that process. On macOS, a
+  process that was in a fork when its group got the signal survived in 1 of 12 commands. The
+  executor now sends the signal until the group has no process.
+- If `mass` is the first process of a container, it collects the processes that it stopped.
+  They do not stay in the process table.
+
+### Known issues
+
+The known issues of version 0.1.0 apply to this version too, with these changes:
+
+- The code did not run on the Tinker service. camel-tinker 0.3.0 ran its ten live tests with
+  `Qwen/Qwen3.5-4B` and `Qwen/Qwen4-35B-A3B` on 2026-12-25.
+- We could not test tinker-cookbook 0.10, because it was not released on 2026-12-25.
+- Exact packing applies only to the turns without reasoning. The default renderers of
+  Qwen3.5 and Qwen3.8 give no packing, also for a turn without reasoning. In the scripted
+  run, a renderer without reasoning (`enable_thinking: false` or `support_thinking: false`)
+  trains each conversation as one sequence, with 35% of the tokens. CAMEL does not send the
+  reasoning of a turn back to the model. We checked one tool round with the four renderers:
+  if the request has the reasoning, the next prompt continues the sampled tokens of the turn.
+  Thus a conversation with reasoning could also train as one sequence. mass does not do this
+  yet, because it changes the prompt that the model gets.
+- On macOS, a command of an agent can read the environment of the `mass` process. Use the
+  container for runs with `agent.allow_exec`.
+- In the container, a command of an agent can use the network and can change each file of the
+  run folder.
+
 ## [0.1.0] - 2026-12-24
 
 This is the first version. It implements the method of the paper *Recursive Self-Improvement

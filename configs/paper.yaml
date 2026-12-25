@@ -6,7 +6,8 @@
 # 142,000 tokens. Tinker charges for each token. The two limits below are hard limits. Set
 # them to the cost that you agree to pay, and start with configs/small.yaml.
 #
-# The tasks run commands. Use a container, and start the run with --allow-exec.
+# The tasks run commands. Use the container of this repository, and start the run with
+# --allow-exec. docs/docker.md has the command.
 
 run_dir: runs/paper
 tasks: tasks/research12.yaml
@@ -14,8 +15,14 @@ name: mass
 
 model:
   # The paper uses Qwen3.6-27B. Select a 27B-class chat model that Tinker samples from.
-  # camel-tinker tests the renderer of this model offline. It did not run it on the service.
+  # The offline tests of mass and of camel-tinker use the real renderer of this model. They
+  # did not run the model on the service.
   model: Qwen/Qwen3.8-27B
+  # The default renderer of this model has reasoning. Then each training turn is one
+  # example, and the plan shows no packing. To train each conversation as one sequence, set
+  # the reasoning off (docs/configuration.md#the-renderer):
+  # renderer:
+  #   support_thinking: false
   temperature: 0.6          # Appendix C.5.
   top_p: 0.95
   top_k: 20

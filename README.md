@@ -41,10 +41,12 @@ flowchart LR
 
 - **This is an independent implementation.** It does not use the code of the authors, and it
   is not a product of Sakana AI, UC Berkeley, CAMEL-AI.org or Thinking Machines.
-- **The code is tested offline.** 185 tests run the full loop with a scripted model and a fake
+- **The code is tested offline.** 210 tests run the full loop with a scripted model and a fake
   Tinker service: workflow search, teacher collection, the tournament, the dataset, training,
   checkpoint selection, a second cycle, and the evaluation. They also test what happens when
-  a model call fails, when a limit stops a run, and when a run continues.
+  a model call fails, when a limit stops a run, and when a run continues. The tests use the
+  real renderers and tokenizers of four Qwen models, which write reasoning and tool calls in
+  three different formats.
 - **The code did not run on the Tinker service yet, and the results of the paper are not
   reproduced here.** A run on Tinker costs money. Start with `configs/small.yaml`, and read
   [Cost and safety](docs/cost-and-safety.md) first.
@@ -59,8 +61,10 @@ flowchart LR
   each response and a fingerprint of each prompt. The training windows use these tokens. The
   plan tells you how many turns are the same as inference.
 - **Exact packing.** If one training example is the start of the next example, the two are one
-  sequence with two loss spans. This gives the same loss for fewer tokens. In the scripted
-  offline run, it removes 40% of the training tokens. See [Method](docs/method.md#windows).
+  sequence with two loss spans. This gives the same loss for fewer tokens. It applies to the
+  turns without reasoning. In the scripted offline run, a renderer without reasoning trains
+  each conversation as one sequence, with 35% of the tokens. A model that reasons in each
+  turn gets no packing. See [Method](docs/method.md#windows).
 - **Hard limits on cost.** `max_sample_tokens` limits all sampling of a run.
   `sft.max_train_tokens` limits the training of a cycle. The training plan gives the exact
   number of tokens before a call to Tinker.
@@ -71,14 +75,21 @@ flowchart LR
   trainer sends the next optimizer step to Tinker before the last step returns.
 - **A loop that you can try without cost.** `mass.testing` has a fake Tinker and a scripted
   model for all roles.
+- **A container for the commands of the agents.** The Docker image runs the `mass` command as
+  a user without rights. A command that the model writes cannot read the API key and cannot
+  change the code. See [Docker](docs/docker.md).
 
 ## Install
 
-You need Python 3.11 or later.
+You need Python 3.11 or later, and `git`.
 
 ```bash
 pip install "mass-rsi @ git+https://github.com/muuki2/mass"
 ```
+
+mass needs camel-tinker 0.3.0, which uses the renderers of the `tml-renderers` package.
+PyPI does not have this version yet. Thus the installation takes camel-tinker from its
+repository, at a fixed commit.
 
 For development:
 
@@ -87,11 +98,18 @@ git clone https://github.com/muuki2/mass && cd mass
 pip install -e ".[dev]"
 ```
 
-tinker-cookbook needs PyTorch, which is a large download. If you do not need a GPU, install the
-CPU version of PyTorch first:
+The renderers and tinker-cookbook need PyTorch 2.11 or later, which is a large download. If
+you do not need a GPU, install the CPU version of PyTorch first:
 
 ```bash
 pip install --index-url https://download.pytorch.org/whl/cpu torch
+```
+
+You can also use the Docker image, which has all dependencies:
+
+```bash
+docker build -t mass .
+docker run --rm --network none --entrypoint python mass /app/examples/offline_demo.py
 ```
 
 ## Try the loop without cost
@@ -106,6 +124,8 @@ python examples/offline_demo.py --out runs/demo
 It prints the path of the best workflow of each search, the selected teachers, the training
 plan and the evaluation tables. The files of the run are in `runs/demo/run`. The demo shows the
 steps of the method. It does not show that a model improves.
+
+`--model Qwen/Qwen3.8-27B` runs the demo with the renderer and the tokenizer of that model.
 
 ## Run on Tinker
 
@@ -136,7 +156,16 @@ steps of the method. It does not show that a model improves.
 command again: the run continues.
 
 [`configs/paper.yaml`](configs/paper.yaml) has the settings of the paper. It is a large run.
-Its tasks run shell commands that the model writes, so use a container and `--allow-exec`.
+Its tasks run shell commands that the model writes, so use the container and `--allow-exec`:
+
+```bash
+docker build -t mass .
+docker run --rm -e TINKER_API_KEY -v "$PWD/runs:/work/runs" \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  mass run configs/paper.yaml --stop-after plan --allow-exec
+```
+
+[Docker](docs/docker.md) tells what the container protects and what it does not protect.
 
 ## Use it from Python
 
@@ -226,11 +255,11 @@ has the full list.
 ## Safety
 
 - **Commands that the model writes can run on your machine.** This is off by default
-  (`agent.allow_exec`). If you set it on, use a container or a virtual machine. A workspace is
-  a folder, not a sandbox.
+  (`agent.allow_exec`). If you set it on, use the [Docker image](docs/docker.md). A workspace
+  is a folder, not a sandbox.
 - **Commands do not get your API keys from the environment.** A command gets `PATH`, the locale
-  and a `HOME` in its workspace. This reduces accidents. It does not stop a program that looks
-  for secrets.
+  and a `HOME` in its workspace. On Linux, and thus in the container, a command also cannot
+  read the key from the `mass` process. On macOS it can. A command can use the network.
 - **Self-improvement here is narrow.** The loop changes a LoRA adapter on your Tinker account
   with supervised training on its own task trajectories. It does not change its own code, its
   tools or its limits.
@@ -243,6 +272,7 @@ has the full list.
 | [Configuration](docs/configuration.md) | All settings of a run, and the files of a run folder. |
 | [Cost and safety](docs/cost-and-safety.md) | What costs money, the limits, and command execution. |
 | [Analysis](docs/analysis.md) | The evaluation, the behavioral audit, and the workflow-information estimates. |
+| [Docker](docs/docker.md) | The image for the `mass` command, what it protects, and the checks in a container. |
 | [Development](docs/development.md) | The checks, the offline tests, and the fake Tinker. |
 
 ## Citation
@@ -263,8 +293,9 @@ If you use the method, cite the paper:
 
 mass uses [camel-tinker](https://github.com/muuki2/camel-tinker),
 [CAMEL-AI](https://github.com/camel-ai/camel), the
-[Tinker SDK](https://tinker-docs.thinkingmachines.ai), and
-[tinker-cookbook](https://github.com/thinking-machines-lab/tinker-cookbook).
+[Tinker SDK](https://tinker-docs.thinkingmachines.ai),
+[tinker-cookbook](https://github.com/thinking-machines-lab/tinker-cookbook), and the renderers
+of `tml-renderers`.
 
 ## License
 

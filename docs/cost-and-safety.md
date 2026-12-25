@@ -57,8 +57,12 @@ the evaluation stops with the error. It does not count the comparison as a tie.
   They limit the length of an episode.
 - Set `model.max_tokens`. It limits each completion.
 - Set `evaluator.digest_chars`. It limits the size of each comparison.
-- Use a renderer without reasoning if the task permits it. Then exact packing joins the turns
-  of a conversation, and training needs fewer tokens. See [Method](method.md#windows).
+- Use a renderer without reasoning if the task permits it, for example
+  `renderer: {enable_thinking: false}` for Qwen3.5. Then exact packing joins the turns of a
+  conversation. In the scripted offline run, training then needs 35% of the tokens. With a
+  default renderer, a model that reasons gets no packing. See [Method](method.md#windows) and
+  [Configuration](configuration.md#the-renderer). This changes what the model writes, so it
+  is a decision about your experiment, not only about the cost.
 - Use `warm_start: true` for the cycles after the first. The search then starts from a
   workflow that is already good.
 
@@ -74,10 +78,15 @@ What the executor does:
 
 - It runs each command in the workspace folder, with a time limit. At the limit, it stops the
   command and the processes that the command started. When a command ends, it also stops the
-  processes that the command left in the background.
+  processes that the command left in the background. A command that starts a process in the
+  background returns when its shell ends.
 - It gives the command a small environment: `PATH`, the locale, and a `HOME` in the workspace.
   The command does not get the other variables of the parent process. Thus it does not get
   `TINKER_API_KEY` or other keys from the environment.
+- On Linux, the `mass` command makes its own process not readable for the other processes of
+  the user. Thus a command cannot read the key from the environment of the `mass` process in
+  `/proc`. macOS has no such protection: there, a command can ask the system for the
+  environment of the `mass` process.
 - It keeps the file tools in the workspace folder. A path that leaves the folder is an error,
   also through a symbolic link.
 - It does not send a symbolic link to a judge. The text view of a workspace has regular files
@@ -89,13 +98,15 @@ What the executor does not do:
   write. It can use the network. It can find credentials that are in files.
 - It does not limit memory, CPU or disk space.
 
-Thus, if you set `allow_exec` on:
+Thus, if you set `allow_exec` on, run MASS in the container of this repository.
+[Docker](docker.md) gives the commands and tells what the container protects. In short:
 
-1. Run MASS in a container or in a virtual machine that has no credentials and no data that
-   you need.
+1. Use a container that has no credentials and no data that you need.
 2. Give the container only the run folder as a writable volume.
-3. Give the Tinker API key to the MASS process only. Do not put it in a file in the container.
-4. Limit the network of the container if the tasks need no download.
+3. Give the Tinker API key in the environment of the container (`-e TINKER_API_KEY`). Do not
+   put it in a file in the container.
+4. The container needs the network for Tinker. Thus a command of an agent can also use the
+   network.
 
 ## What the loop changes
 

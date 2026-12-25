@@ -174,10 +174,23 @@ Then the function makes windows:
   supervised token the same loss in the two forms, because the tokens before it are the same.
   The function compares the token IDs, so it needs no knowledge of the renderer.
 - **When packing applies.** It applies when the history that the model gets is the text that
-  the model wrote. It does not apply to a turn with reasoning if the renderer removes the
-  reasoning from the history: then the next prompt has different tokens. For such a model, each
-  turn stays one example, and the token cost increases with the square of the number of turns.
-  A renderer without reasoning packs fully.
+  the model wrote. It does not apply to a turn with reasoning: CAMEL does not send the
+  reasoning of a turn back to the model, so the next prompt has different tokens. For such a
+  model, each turn stays one example, and the token cost increases with the square of the
+  number of turns. A renderer without reasoning packs fully: each conversation is one
+  sequence, as in the paper.
+
+  | Renderer in the scripted run | Windows for 9 turns of 3 conversations | Tokens |
+  | --- | --- | --- |
+  | Qwen3, default | 5: the turns without reasoning are joined | 60% |
+  | Qwen4, default | 5: the turns without reasoning are joined | 60% |
+  | Qwen3.5 and Qwen3.8, default | 9: no turn is joined | 100% |
+  | Qwen3.5 with `enable_thinking: false` | 3: one for each conversation | 35% |
+  | Qwen3.8 and Qwen4 with `support_thinking: false` | 3: one for each conversation | 35% |
+
+  A model that reasons writes reasoning in each turn. Thus, with a default renderer, expect
+  no packing in a run on Tinker. The training plan gives the numbers of your run before you
+  pay for the training.
 - **The window limit.** A sequence that is longer than `max_window_tokens` (49,152 in the
   paper) becomes more than one window. A later window starts with up to `context_tokens`
   (8,192) of the earlier text, without loss. A supervised token has loss in one window only.
@@ -226,6 +239,7 @@ targets of the steps up to the selected checkpoint. `plan.train.supervised_token
 | The adapter is merged, and the next cycle starts a new adapter | The next cycle trains the same adapter further (`continue_adapter`) | Tinker does not merge adapters. `continue_adapter: false` trains a new adapter on the base model with the teachers of all cycles. |
 | LoRA scaling 128 and dropout 0.05 | The LoRA settings of Tinker | The highest learning rate of the paper does not transfer directly. |
 | Each conversation is cut into windows of 49,152 tokens | One example for each turn, with exact packing. The window limit applies only to longer sequences. | The training prompt is the inference prompt. For a model with reasoning, training costs more tokens. |
+| The chat template of the agent framework | The renderers of `tml-renderers`, which camel-tinker 0.3 uses for sampling and for training | The prompt of a model is the prompt that Tinker documents for it. |
 | Auxiliary conversations are sampled with the worker windows | The same: two groups, the orchestrator, and all other conversations | A summary call of CAMEL is an auxiliary conversation. |
 | The texts of `x_eval`, `x_opt` and `w(0)` are not printed | Our texts | |
 | One evaluator call for each comparison (not described in detail) | Two calls, in the two orders (`swap_positions`) | Two times the evaluator cost. A position preference gives a tie. |
