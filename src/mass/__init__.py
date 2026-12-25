@@ -37,6 +37,7 @@ from .models import (
     SamplingBudget,
     SamplingBudgetExceeded,
     TinkerModel,
+    resolve_renderer,
 )
 from .optimizer import Proposal, WorkflowOptimizer
 from .prompts import GENERIC_DIRECTIVE, TEACHER_DIRECTIVE, compose_prompt
@@ -53,9 +54,9 @@ from .workflow import (
     parse_workflow,
     seed_workflow,
 )
-from .workspace import Workspace, workspace_digest
+from .workspace import Workspace, protect_process, workspace_digest
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "GENERIC_DIRECTIVE",
@@ -113,8 +114,10 @@ __all__ = [
     "optimize_workflows",
     "pack_examples",
     "parse_workflow",
+    "protect_process",
     "ranking",
     "render_windows",
+    "resolve_renderer",
     "round_robin",
     "seed_workflow",
     "sparse_design",

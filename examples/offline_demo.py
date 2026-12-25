@@ -7,8 +7,11 @@ script with a higher score.
 
     python examples/offline_demo.py
     python examples/offline_demo.py --out runs/demo --generations 2
+    python examples/offline_demo.py --model Qwen/Qwen3.8-27B
 
-If the folder of ``--out`` has a run, the demo continues that run.
+If the folder of ``--out`` has a run, the demo continues that run. ``--model``
+selects the model that the script plays. The demo then uses the real renderer
+and the real tokenizer of that model, which need no download.
 
 The demo does these steps:
 
@@ -32,14 +35,7 @@ import tinker
 import yaml
 
 from mass import MassRun, ModelSpec, SamplingBudget, TinkerModel, evaluate_run, load_config
-from mass.testing import (
-    BASE_MODEL,
-    RENDERER_NAME,
-    FakeServiceClient,
-    PolicySamplingClient,
-    fake_renderer,
-    team_policy,
-)
+from mass.testing import BASE_MODEL, MODELS, FakeServiceClient, PolicySamplingClient, team_policy
 
 TASKS = [
     {"task_id": "finance", "prompt": "Backtest a trading signal and report its score."},
@@ -63,18 +59,17 @@ def scripted_model(spec: ModelSpec, budget: SamplingBudget) -> TinkerModel:
             return alone(prompt, params)
         return team(prompt, params)
 
-    return TinkerModel(
-        spec,
-        budget=budget,
-        sampling_client=PolicySamplingClient(policy),
-        renderer=fake_renderer(),
-    )
+    client = PolicySamplingClient(policy, spec.base_model or spec.model)
+    return TinkerModel(spec, budget=budget, sampling_client=client)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--out", type=Path, help="The run folder. The default is temporary.")
     parser.add_argument("--generations", type=int, default=2, help="The number of MASS cycles.")
+    parser.add_argument(
+        "--model", choices=MODELS, default=BASE_MODEL, help="The model that the script plays."
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.ERROR)
 
@@ -85,7 +80,7 @@ def main() -> None:
     config = {
         "run_dir": str(out / "run"),
         "tasks": str(out / "tasks.yaml"),
-        "model": {"model": BASE_MODEL, "base_model": BASE_MODEL, "renderer_name": RENDERER_NAME},
+        "model": {"model": args.model},
         "generations": args.generations,
         "max_concurrency": 4,
         "search": {"iterations": 3},

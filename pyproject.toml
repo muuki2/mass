@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mass-rsi"
-version = "0.1.0"
+version = "0.2.0"
 description = "Multi-Agent Self-Supervision (MASS): recursive self-improvement of a model with CAMEL agents on Tinker."
 readme = "README.md"
 # tinker, tinker-cookbook and camel-tinker require Python 3.11 or newer.
@@ -34,14 +34,19 @@ classifiers = [
 ]
 dependencies = [
     # The bridge between CAMEL agents and Tinker: backends, recorder, dataset, rendering.
-    "camel-tinker>=0.2.1",
+    # Version 0.3.0 uses the renderers of tml-renderers, which tinker-cookbook 0.10 needs.
+    # PyPI does not have this version yet. Thus the requirement names the commit of the
+    # repository that has it. When PyPI has the version, change the line to
+    # "camel-tinker>=0.3.0" and remove allow-direct-references below.
+    "camel-tinker @ git+https://github.com/muuki2/camel-tinker@48fe5c88b36792b187753b15c7da4d4e789c1fff",
     # Imported directly. camel-tinker installs them too.
     "camel-ai>=0.2.90",
     "tinker>=0.43",
-    # tinker-cookbook 0.9 says that it removes tinker_cookbook.renderers in 0.10.
-    # camel-tinker 0.2.1 imports that module.
-    "tinker-cookbook>=0.8.2,<0.10",
-    "torch",
+    # mass imports the training helpers of tinker-cookbook 0.9 (hyperparam_utils,
+    # supervised.common). It imports no name that version 0.9 marks as deprecated.
+    "tinker-cookbook>=0.9",
+    # camel-tinker 0.3.0 needs torch 2.11: tml-renderers does not import with torch 2.10.
+    "torch>=2.11",
     "numpy>=1.26",
     "pyyaml>=6",
 ]
@@ -63,11 +68,28 @@ dev = [
     "types-PyYAML",
 ]
 
+[tool.hatch.metadata]
+# For the camel-tinker requirement, which names a commit of its repository.
+allow-direct-references = true
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/mass"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "configs", "tasks", "docs", "examples", "README.md", "LICENSE"]
+include = [
+    "src",
+    "tests",
+    "configs",
+    "tasks",
+    "docs",
+    "examples",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    # docs/docker.md tells how to use these two files.
+    "Dockerfile",
+    ".dockerignore",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -75,6 +97,11 @@ addopts = "-ra"
 filterwarnings = [
     # CAMEL warns about unknown model names (any Tinker model) on every backend.
     "ignore:Unknown model:UserWarning",
+    # tinker-cookbook removes a deprecated name one minor version after it starts to
+    # warn. Thus a deprecation warning for the code of mass or for the tests is an error
+    # here: CI fails before the name is removed.
+    "error::DeprecationWarning:mass",
+    "error::DeprecationWarning:tests",
 ]
 
 [tool.ruff]

@@ -14,10 +14,8 @@ from mass.sft import SFTConfig, default_learning_rate, draw_schedule, learning_r
 from mass.tasks import Task
 from mass.testing import (
     BASE_MODEL,
-    RENDERER_NAME,
     FakeServiceClient,
     fake_model,
-    fake_renderer,
     proposal,
     team_policy,
 )
@@ -46,7 +44,6 @@ def conversations(tmp_path_factory):
 def _config(**overrides) -> SFTConfig:
     settings = {
         "base_model": BASE_MODEL,
-        "renderer_name": RENDERER_NAME,
         "max_train_tokens": 10_000_000,
         "learning_rate": 3e-5,
         "steps": 12,
@@ -63,7 +60,6 @@ def _train(conversations, service=None, **overrides):
         validation,
         _config(**overrides),
         service_client=service or FakeServiceClient(),
-        renderer=fake_renderer(),
     )
 
 
@@ -122,9 +118,7 @@ def test_a_task_with_one_group_uses_that_group() -> None:
 def test_a_dry_run_gives_the_exact_cost_and_calls_nothing(conversations) -> None:
     train, validation = conversations
     service = FakeServiceClient()
-    result = train_sft(
-        train, validation, _config(), dry_run=True, service_client=service, renderer=fake_renderer()
-    )
+    result = train_sft(train, validation, _config(), dry_run=True, service_client=service)
     plan = result.plan
     assert result.dry_run and result.sampler_path is None and not service.training_clients
     assert plan.steps == 12 and plan.windows_per_step == 3
@@ -171,7 +165,7 @@ def test_the_result_is_the_checkpoint_with_the_lowest_validation_loss(conversati
     seen = []
     train, validation = conversations
     result = train_sft(
-        train, validation, _config(), service_client=service, renderer=fake_renderer(),
+        train, validation, _config(), service_client=service,
         on_checkpoint=seen.append,
     )  # fmt: skip
     assert [v["validation_nll"] for v in result.validation] == pytest.approx([2.0, 1.0, 0.5, 0.9])
@@ -193,9 +187,7 @@ def test_the_result_is_the_checkpoint_with_the_lowest_validation_loss(conversati
 def test_without_validation_data_the_result_is_the_last_checkpoint(conversations) -> None:
     train, _ = conversations
     service = FakeServiceClient()
-    result = train_sft(
-        train, [], _config(save_state=False), service_client=service, renderer=fake_renderer()
-    )
+    result = train_sft(train, [], _config(save_state=False), service_client=service)
     assert result.plan.evaluations == 0 and result.validation == []
     assert not service.training_clients[0].forward_calls
     assert result.selected_step == 12 and result.state_path is None
@@ -211,9 +203,7 @@ def test_the_token_limit_stops_the_run_before_a_call_to_tinker(conversations) ->
 
 def test_the_epochs_give_the_number_of_draws(conversations) -> None:
     train, validation = conversations
-    result = train_sft(
-        train, validation, _config(steps=None, epochs=2.0), dry_run=True, renderer=fake_renderer()
-    )
+    result = train_sft(train, validation, _config(steps=None, epochs=2.0), dry_run=True)
     assert result.plan.steps == math.ceil(2.0 * result.plan.train.windows / 3)
 
 
@@ -272,7 +262,7 @@ def test_an_error_in_training_names_the_saved_checkpoints(conversations) -> None
 
 def test_no_training_window_is_an_error(conversations) -> None:
     with pytest.raises(ValueError, match="no training window"):
-        train_sft([], [], _config(), service_client=FakeServiceClient(), renderer=fake_renderer())
+        train_sft([], [], _config(), service_client=FakeServiceClient())
 
 
 def test_the_config_refuses_wrong_values() -> None:

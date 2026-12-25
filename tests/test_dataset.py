@@ -2,7 +2,7 @@ import json
 
 import numpy as np
 import pytest
-from camel_tinker.rendering import SAMPLED_KEY
+from camel_tinker.rendering import SAMPLED_KEY, renderer_config
 
 from mass.dataset import (
     GROUP_ORCHESTRATOR,
@@ -15,14 +15,14 @@ from mass.dataset import (
     strip_workflow_transform,
 )
 from mass.executor import AgentConfig, MultiAgentExecutor
+from mass.models import resolve_renderer
 from mass.prompts import TEACHER_DIRECTIVE
 from mass.tasks import Task
 from mass.testing import (
     BASE_MODEL,
-    RENDERER_NAME,
+    MODELS,
     decode,
     fake_model,
-    fake_renderer,
     proposal,
     team_policy,
 )
@@ -46,7 +46,7 @@ def episode(tmp_path_factory):
 
 def _render(conversations, **kwargs):
     return render_windows(
-        conversations, fake_renderer(), base_model=BASE_MODEL, renderer_name=RENDERER_NAME, **kwargs
+        conversations, resolve_renderer(BASE_MODEL), base_model=BASE_MODEL, **kwargs
     )
 
 
@@ -100,7 +100,10 @@ def test_the_strip_transform_replaces_the_prompt_in_each_user_message() -> None:
     assert same([{"role": "user", "content": "TASK"}]) == [{"role": "user", "content": "TASK"}]
 
 
-def test_a_summary_of_a_long_context_does_not_keep_the_workflow(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("base_model", MODELS)
+def test_a_summary_of_a_long_context_does_not_keep_the_workflow(
+    tmp_path, monkeypatch, base_model
+) -> None:
     monkeypatch.chdir(tmp_path)
     # With a small context limit, CAMEL replaces the history of the orchestrator with a
     # summary. The summary call and the continued conversation are recorded too.
@@ -112,11 +115,12 @@ def test_a_summary_of_a_long_context_does_not_keep_the_workflow(tmp_path, monkey
         return team(prompt, params)
 
     workflow = parse_workflow(json.dumps(proposal(2, 1)))
-    config = AgentConfig(context_tokens=4000, summarize_threshold=50)
+    config = AgentConfig(context_tokens=3000, summarize_threshold=50)
     episode = MultiAgentExecutor(config).run(
-        TASK, fake_model(policy), tmp_path / "ep", workflow=workflow,
+        TASK, fake_model(policy, base_model=base_model), tmp_path / "ep", workflow=workflow,
         directive=TEACHER_DIRECTIVE, seed=1,
     )  # fmt: skip
+    assert episode.status == "completed"
     # CAMEL writes its summary files in the folder of the episode.
     assert list((episode.directory / "context" / "orchestrator").glob("*.md"))
     assert not (tmp_path / "context_files").exists()
@@ -132,6 +136,76 @@ def test_a_summary_of_a_long_context_does_not_keep_the_workflow(tmp_path, monkey
             if message["role"] == "user":
                 assert "Create an agent team" not in message["content"]
                 assert "Execution requirements" not in message["content"]
+    # The renderer of each model accepts the conversations that follow a summary. They
+    # start with the system message, then the summary of the assistant, then the user.
+    _, stats = render_windows(conversations, resolve_renderer(base_model), base_model=base_model)
+    assert stats.skipped_conversations == 0 and stats.conversations == len(conversations)
+
+
+@pytest.mark.parametrize("base_model", MODELS)
+def test_each_model_format_gives_training_windows_of_its_sampled_tokens(
+    tmp_path, base_model
+) -> None:
+    # Qwen3, Qwen3.5 and Qwen3.8, and Qwen4 write reasoning and tool calls in three formats.
+    workflow = parse_workflow(json.dumps(proposal(2, 1)))
+    model = fake_model(team_policy(), base_model=base_model)
+    episode = MultiAgentExecutor().run(
+        TASK, model, tmp_path / "ep", workflow=workflow, directive=TEACHER_DIRECTIVE, seed=1
+    )
+    assert episode.status == "completed" and episode.worker_calls == 2
+    assert (tmp_path / "ep" / "workspace" / "results" / "metrics.json").is_file()
+
+    conversations = episode_conversations(episode)
+    windows, stats = render_windows(conversations, model.renderer, base_model=base_model)
+    assert stats.skipped_conversations == 0 and stats.conversations == 3
+    # Each turn is its sampled tokens: no turn is rendered again from its text. The
+    # workers saw the recorded prompts, and the orchestrator prompt was rewritten.
+    assert (stats.examples, stats.exact_examples, stats.rewritten_prompt_examples) == (9, 6, 3)
+    supervised = "".join(decode(w.tokens[w.weights > 0].tolist(), base_model) for w in windows)
+    assert supervised.count("<|im_end|>") == 9 and supervised.count("<tool_call>") == 6
+    assert "I follow the plan." in supervised and "Report: wrote src/solution.py" in supervised
+    assert "Create an agent team" not in "".join(
+        decode(w.tokens.tolist(), base_model) for w in windows
+    )
+
+
+@pytest.mark.parametrize(
+    ("base_model", "settings"),
+    [
+        ("Qwen/Qwen3.5-4B", {"enable_thinking": False}),
+        ("Qwen/Qwen3.8-27B", {"support_thinking": False}),
+        ("Qwen/Qwen4-35B-A3B", {"support_thinking": False}),
+    ],
+)
+def test_a_renderer_without_reasoning_packs_each_conversation_into_one_window(
+    tmp_path, base_model, settings
+) -> None:
+    # The settings name only what they change. The other settings are the default settings.
+    workflow = parse_workflow(json.dumps(proposal(2, 1)))
+    model = fake_model(team_policy(), base_model=base_model, renderer=settings)
+    assert model.renderer_config == {**renderer_config(resolve_renderer(base_model)), **settings}
+    episode = MultiAgentExecutor().run(
+        TASK, model, tmp_path / "ep", workflow=workflow, directive=TEACHER_DIRECTIVE, seed=1
+    )
+    assert episode.status == "completed" and episode.worker_calls == 2
+    conversations = episode_conversations(episode)
+    _, stats = render_windows(conversations, model.renderer, base_model=base_model)
+    assert (stats.examples, stats.exact_examples, stats.rewritten_prompt_examples) == (9, 6, 3)
+    # Without reasoning, each turn continues the turn before it. Thus each conversation is
+    # one sequence, as in the paper.
+    assert stats.windows_by_group == {GROUP_ORCHESTRATOR: 1, GROUP_WORKER: 2}
+    assert stats.packing_ratio > 2.5
+
+    # With the default renderer of these models, each turn has reasoning, and the history
+    # does not keep it. Thus no turn continues the turn before it.
+    default = fake_model(team_policy(), base_model=base_model)
+    episode = MultiAgentExecutor().run(
+        TASK, default, tmp_path / "ep2", workflow=workflow, directive=TEACHER_DIRECTIVE, seed=1
+    )
+    _, stats = render_windows(
+        episode_conversations(episode), default.renderer, base_model=base_model
+    )
+    assert stats.windows_by_group[GROUP_ORCHESTRATOR] == 3
 
 
 def test_windows_carry_loss_only_on_sampled_assistant_tokens(episode) -> None:

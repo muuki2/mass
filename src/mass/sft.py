@@ -26,17 +26,18 @@ import logging
 import math
 import random
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import tinker
 from camel_tinker import Conversation, TokenBudgetExceeded
-from camel_tinker.rendering import load_renderer, resolve_renderer_name
+from camel_tinker.rendering import Renderer, RendererConfig, describe_renderer, renderer_config
 from tinker_cookbook import hyperparam_utils
 from tinker_cookbook.supervised.common import compute_mean_nll
 
 from .dataset import GROUP_ORCHESTRATOR, RenderStats, Window, render_windows
+from .models import resolve_renderer
 
 __all__ = [
     "SFTConfig",
@@ -104,8 +105,10 @@ class SFTConfig:
         max_window_tokens: The largest length of a window (L_max).
         context_tokens: The largest length of masked earlier text in a window.
         pack: Join examples that continue one another. See :mod:`mass.dataset`.
-        renderer_name: The renderer. The default is the renderer that
-            tinker-cookbook recommends. It must be the renderer of inference.
+        renderer: The renderer. It must be the renderer of inference. The
+            default is the default renderer of the base model. To use other
+            settings, give a mapping of renderer settings or a renderer, as
+            :func:`mass.models.resolve_renderer` takes them.
         beta1: The first Adam coefficient.
         beta2: The second Adam coefficient.
         eps: The Adam epsilon.
@@ -140,7 +143,7 @@ class SFTConfig:
     max_window_tokens: int = 49_152
     context_tokens: int = 8_192
     pack: bool = True
-    renderer_name: str | None = None
+    renderer: Renderer | Mapping[str, Any] | None = None
     beta1: float = 0.9
     beta2: float = 0.95
     eps: float = 1e-8
@@ -259,7 +262,7 @@ class SFTPlan:
 
     Attributes:
         base_model: The base model.
-        renderer_name: The renderer.
+        renderer_config: The complete settings of the renderer.
         learning_rate: The highest learning rate.
         steps: The number of optimizer steps.
         windows_per_step: The number of windows in each step.
@@ -277,7 +280,7 @@ class SFTPlan:
     """
 
     base_model: str
-    renderer_name: str
+    renderer_config: RendererConfig
     learning_rate: float
     steps: int
     windows_per_step: int
@@ -314,7 +317,8 @@ class SFTPlan:
             f"tokens ({self.scheduled_supervised_tokens} supervised). Total "
             f"{self.planned_tokens} tokens; limit {self.max_train_tokens} "
             f"({'within' if self.within_budget else 'OVER'} budget). Learning rate "
-            f"{self.learning_rate:g}, renderer {self.renderer_name}. Compared with inference: "
+            f"{self.learning_rate:g}, renderer {describe_renderer(self.renderer_config)}. "
+            f"Compared with inference: "
             f"{train.exact_examples} of {train.examples} turns are exact, "
             f"{train.rewritten_prompt_examples} have a rewritten prompt."
             + (f" Continues from {self.resume_from}." if self.resume_from else "")
@@ -337,7 +341,8 @@ class SFTResult:
         plan: The plan of the run.
         dry_run: ``True`` if the run sent nothing to Tinker.
         base_model: The base model.
-        renderer_name: The renderer. Use it for sampling from the checkpoint.
+        renderer_config: The complete settings of the renderer. Use them for
+            sampling from the checkpoint.
         sampler_path: The selected checkpoint: the ``tinker://`` path with the
             lowest validation loss. It is ``None`` for a dry run.
         state_path: The training state of the selected checkpoint, if the run
@@ -355,7 +360,7 @@ class SFTResult:
     plan: SFTPlan
     dry_run: bool
     base_model: str
-    renderer_name: str
+    renderer_config: RendererConfig
     sampler_path: str | None = None
     state_path: str | None = None
     selected_step: int | None = None
@@ -400,7 +405,6 @@ def train_sft(
     *,
     dry_run: bool = False,
     service_client: Any = None,
-    renderer: Any = None,
     on_checkpoint: Callable[[dict[str, Any]], None] | None = None,
 ) -> SFTResult:
     """Train a LoRA adapter on teacher conversations and select a checkpoint.
@@ -413,7 +417,6 @@ def train_sft(
         config: The settings, with the token limit.
         dry_run: Make the windows and the plan without a call to Tinker.
         service_client: The Tinker service client to use.
-        renderer: A renderer to use, so that the function loads none.
         on_checkpoint: A function that gets the entry of each saved
             checkpoint. Use it to write the progress of a long run to a file.
 
@@ -426,16 +429,14 @@ def train_sft(
         ValueError: If there is no training window, or if ``resume_from`` is a
             checkpoint of a different base model.
     """
-    renderer_name = resolve_renderer_name(config.base_model, config.renderer_name)
-    if renderer is None:
-        renderer = load_renderer(config.base_model, renderer_name)
+    renderer = resolve_renderer(config.base_model, config.renderer)
+    settings = renderer_config(renderer)
 
     def render(conversations: Iterable[Conversation]) -> tuple[list[Window], RenderStats]:
         return render_windows(
             conversations,
             renderer,
             base_model=config.base_model,
-            renderer_name=renderer_name,
             max_window_tokens=config.max_window_tokens,
             context_tokens=config.context_tokens,
             pack=config.pack,
@@ -458,7 +459,7 @@ def train_sft(
     learning_rate = config.learning_rate or default_learning_rate(config.base_model)
     plan = SFTPlan(
         base_model=config.base_model,
-        renderer_name=renderer_name,
+        renderer_config=settings,
         learning_rate=learning_rate,
         steps=steps,
         windows_per_step=config.windows_per_step,
@@ -473,7 +474,7 @@ def train_sft(
     )
     logger.info("SFT plan: %s", plan.summary())
     result = SFTResult(
-        plan=plan, dry_run=dry_run, base_model=config.base_model, renderer_name=renderer_name
+        plan=plan, dry_run=dry_run, base_model=config.base_model, renderer_config=settings
     )
     if dry_run:
         return result

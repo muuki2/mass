@@ -8,7 +8,7 @@ from mass.executor import AgentConfig, Episode, MultiAgentExecutor
 from mass.models import SamplingBudget, SamplingBudgetExceeded
 from mass.prompts import ORCHESTRATOR_SYSTEM, TEACHER_DIRECTIVE, WORKER_SYSTEM
 from mass.tasks import Task
-from mass.testing import END, fake_model, proposal, team_policy, tool_call
+from mass.testing import END, fake_model, proposal, team_policy, tool_call, tool_results
 from mass.tools import EventLog
 from mass.workflow import parse_workflow
 from mass.workspace import Workspace
@@ -128,7 +128,7 @@ def test_an_episode_that_failed_runs_again(tmp_path) -> None:
 
 def test_the_turn_limit_ends_an_episode_that_does_not_finish(tmp_path) -> None:
     def policy(prompt, params):
-        step = prompt.count("<tool_response>")
+        step = tool_results(prompt)
         return tool_call("write_file", path=f"f{step}.txt", content="x")
 
     config = AgentConfig(orchestrator_max_turns=4)
@@ -160,7 +160,7 @@ def test_the_agent_tool_refuses_background_calls_and_respects_its_limit(tmp_path
     def policy(prompt, params):
         if WORKER_SYSTEM[:40] in prompt:
             return f"Report: done.{END}"
-        step = prompt.count("<tool_response>")
+        step = tool_results(prompt)
         if step == 0:
             return tool_call("agent", role="A", prompt="x", run_in_background=True)
         if step == 1:
@@ -175,18 +175,18 @@ def test_the_agent_tool_refuses_background_calls_and_respects_its_limit(tmp_path
     assert episode.worker_calls == 2
     records = load_records(episode.trajectory)
     last = records[-1]["messages"]
-    tool_results = [m["content"] for m in last if m["role"] == "tool"]
-    assert "background agents are not available" in tool_results[0]
-    assert "the prompt is empty" in tool_results[1]
-    assert tool_results[2] == "Report: done."
-    assert "limit of 2 sub-agent calls" in tool_results[4]
+    results = [m["content"] for m in last if m["role"] == "tool"]
+    assert "background agents are not available" in results[0]
+    assert "the prompt is empty" in results[1]
+    assert results[2] == "Report: done."
+    assert "limit of 2 sub-agent calls" in results[4]
 
 
 def test_a_worker_that_gives_no_report_is_an_error_for_the_orchestrator(tmp_path) -> None:
     def policy(prompt, params):
         if WORKER_SYSTEM[:40] in prompt:
             return tool_call("list_files", pattern="*")  # The worker never gives a report.
-        if "<tool_response>" in prompt:
+        if tool_results(prompt):
             return f"Final.{END}"
         return tool_call("agent", role="A", prompt="Do it.")
 
@@ -204,9 +204,12 @@ def test_the_sampling_budget_stops_an_episode_and_the_run(tmp_path) -> None:
         MultiAgentExecutor().run(TASK, model, tmp_path / "ep", workflow=_workflow(), seed=0)
     assert Episode.load(tmp_path / "ep").status == "budget"
     assert Episode.load_if_final(tmp_path / "ep") is None
-    assert budget.used <= 9000
     snapshot = budget.snapshot()
     assert snapshot["requests"] >= 1 and snapshot["completion_tokens"] > 0
+    # No request starts at the limit. The last request completes, so the count can pass
+    # the limit by its sampled tokens.
+    assert snapshot["prompt_tokens"] <= 9000
+    assert budget.used <= 9000 + model.spec.max_tokens
 
 
 def test_the_sampling_budget_counts_prompt_and_completion_tokens(tmp_path) -> None:
@@ -234,7 +237,7 @@ def test_the_episode_time_limit_stops_the_agents(tmp_path) -> None:
 
     def policy(prompt, params):
         time.sleep(0.3)
-        step = prompt.count("<tool_response>")
+        step = tool_results(prompt)
         return tool_call("write_file", path=f"f{step}.txt", content="x")
 
     config = AgentConfig(episode_timeout_s=0.5, orchestrator_max_turns=100)
@@ -297,7 +300,7 @@ def test_run_in_background_can_be_the_text_false(tmp_path) -> None:
     def policy(prompt, params):
         if WORKER_SYSTEM[:40] in prompt:
             return f"Report: done.{END}"
-        if "<tool_response>" in prompt:
+        if tool_results(prompt):
             return f"Final.{END}"
         return tool_call("agent", role="A", prompt="Do it.", run_in_background="false")
 
@@ -308,10 +311,10 @@ def test_run_in_background_can_be_the_text_false(tmp_path) -> None:
 def test_a_worker_that_a_limit_stopped_does_not_count_as_a_report(tmp_path) -> None:
     def policy(prompt, params):
         if WORKER_SYSTEM[:40] in prompt:
-            step = prompt.count("<tool_response>")
+            step = tool_results(prompt)
             # The worker writes text with each tool call, and it never ends its work.
             return "I am still working.\n" + tool_call("list_files", pattern=f"*{step}")
-        if "<tool_response>" in prompt:
+        if tool_results(prompt):
             return f"Final.{END}"
         return tool_call("agent", role="A", prompt="Do it.")
 
@@ -330,7 +333,7 @@ def test_a_check_after_each_delegation_is_not_a_loop(tmp_path) -> None:
     def policy(prompt, params):
         if WORKER_SYSTEM[:40] in prompt:
             return f"Report: done.{END}"
-        step = prompt.count("<tool_response>")
+        step = tool_results(prompt)
         if step >= 10:
             return f"Final.{END}"
         if step % 2 == 0:
@@ -346,7 +349,7 @@ def test_the_context_limit_comes_from_the_capabilities_of_tinker() -> None:
     from types import SimpleNamespace
 
     from mass.models import CONTEXT_RESERVE_TOKENS, ModelSpec, TinkerModel
-    from mass.testing import BASE_MODEL, RENDERER_NAME, PolicySamplingClient, fake_renderer
+    from mass.testing import BASE_MODEL, PolicySamplingClient
 
     class Service:
         def get_server_capabilities(self):
@@ -355,10 +358,9 @@ def test_the_context_limit_comes_from_the_capabilities_of_tinker() -> None:
 
     def make(service, **spec):
         return TinkerModel(
-            ModelSpec(BASE_MODEL, BASE_MODEL, RENDERER_NAME, **spec),
+            ModelSpec(BASE_MODEL, **spec),
             service_client=service,
             sampling_client=PolicySamplingClient(team_policy()),
-            renderer=fake_renderer(),
         )
 
     assert make(Service(), max_tokens=4096).context_tokens == 32768 - 4096 - CONTEXT_RESERVE_TOKENS

@@ -12,7 +12,7 @@ import yaml
 
 from .collect import CollectConfig
 from .executor import AgentConfig
-from .models import ModelSpec
+from .models import ModelSpec, resolve_renderer
 from .search import SearchConfig
 from .sft import SFTConfig
 from .workflow import WorkflowLimits
@@ -71,9 +71,10 @@ class MassConfig:
         tasks: The YAML or JSON file of the tasks.
         model: The base model L^(0).
         sft: The settings of the fine-tuning, as the fields of
-            :class:`mass.sft.SFTConfig` without ``base_model`` and
-            ``resume_from``. ``max_train_tokens`` is required: it is the hard
-            limit of each cycle.
+            :class:`mass.sft.SFTConfig` without ``base_model``,
+            ``resume_from`` and ``renderer``. The run sets these three: the
+            fine-tuning uses the renderer of ``model``. ``max_train_tokens``
+            is required: it is the hard limit of each cycle.
         generations: The number of MASS cycles R.
         max_sample_tokens: A hard limit on the tokens that the run samples from
             Tinker, for all cycles together. ``None`` sets no limit.
@@ -126,18 +127,35 @@ class MassConfig:
             raise ValueError("max_concurrency must be 1 or more")
         if "max_train_tokens" not in self.sft:
             raise ValueError("sft.max_train_tokens is required: it is the hard limit of a cycle")
-        forbidden = {"base_model", "resume_from"} & set(self.sft)
+        forbidden = {"base_model", "resume_from", "renderer"} & set(self.sft)
         if forbidden:
             raise ValueError(f"the run sets sft.{sorted(forbidden)[0]} itself; remove it")
-        self.sft_config("validate")  # Fail now for a wrong setting, not after the sampling.
+        # Fail now for a wrong setting, not after the sampling.
+        self.sft_config("validate")
+        specs = (self.model, self.evaluator_model, self.optimizer_model, *self.external.judges)
+        for spec in specs:
+            if spec is None or spec.platform != "tinker":
+                continue
+            # Tinker gives the base model of a checkpoint that does not name it.
+            base_model = spec.base_model or (
+                None if spec.model.startswith("tinker://") else spec.model
+            )
+            if base_model is not None:
+                resolve_renderer(base_model, spec.renderer)
 
     def sft_config(
-        self, base_model: str, *, renderer_name: str | None = None, **overrides: Any
+        self, base_model: str, *, renderer: Mapping[str, Any] | None = None, **overrides: Any
     ) -> SFTConfig:
-        """Return the fine-tuning settings for one cycle."""
+        """Return the fine-tuning settings for one cycle.
+
+        Args:
+            base_model: The base model of the cycle.
+            renderer: The settings of the renderer that sampled the teachers.
+            **overrides: Settings that replace the settings of ``sft``.
+        """
         settings = {**self.sft, **overrides}
-        if renderer_name is not None:
-            settings.setdefault("renderer_name", renderer_name)
+        if renderer is not None:
+            settings["renderer"] = renderer
         return SFTConfig(base_model=base_model, **settings)
 
 

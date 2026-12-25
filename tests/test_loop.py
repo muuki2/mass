@@ -3,6 +3,7 @@ import json
 import pytest
 import yaml
 from camel_tinker import load_conversations
+from camel_tinker.rendering import renderer_config
 
 from mass.cli import main
 from mass.config import MassConfig, load_config
@@ -10,16 +11,15 @@ from mass.evaluate import bare_rollouts, evaluate_run, head_to_head
 from mass.evaluator import PairwiseEvaluator
 from mass.executor import MultiAgentExecutor
 from mass.loop import MassRun
-from mass.models import ModelSpec, SamplingBudgetExceeded, TinkerModel
+from mass.models import ModelSpec, SamplingBudgetExceeded, TinkerModel, resolve_renderer
 from mass.tasks import Task
 from mass.testing import (
     BASE_MODEL,
     END,
-    RENDERER_NAME,
+    MODELS,
     FakeServiceClient,
     PolicySamplingClient,
     fake_model,
-    fake_renderer,
     proposal,
     team_policy,
 )
@@ -38,7 +38,7 @@ def _config_data(tmp_path, **overrides):
     data = {
         "run_dir": str(tmp_path / "run"),
         "tasks": str(tasks),
-        "model": {"model": BASE_MODEL, "base_model": BASE_MODEL, "renderer_name": RENDERER_NAME},
+        "model": {"model": BASE_MODEL},
         "generations": 2,
         "max_concurrency": 3,
         "search": {"iterations": 2},
@@ -64,9 +64,9 @@ class Models:
         policy = team_policy(bonus=5 if trained else 0, delegate=True)
         if not trained:
             policy = self._base_policy()
-        client = PolicySamplingClient(policy)
+        client = PolicySamplingClient(policy, spec.base_model or spec.model)
         self.clients[spec.model] = client
-        return TinkerModel(spec, budget=budget, sampling_client=client, renderer=fake_renderer())
+        return TinkerModel(spec, budget=budget, sampling_client=client)
 
     @staticmethod
     def _base_policy():
@@ -101,7 +101,9 @@ def test_two_cycles_of_mass_train_two_models(tmp_path) -> None:
         "tinker://fake-run/sampler_weights/mass-gen2-step00006",
     ]
     assert run.completed_generations == 2
-    assert specs[1].base_model == BASE_MODEL and specs[1].renderer_name == RENDERER_NAME
+    assert specs[1].base_model == BASE_MODEL
+    # The checkpoint keeps the complete settings of the renderer that trained it.
+    assert specs[1].renderer == renderer_config(resolve_renderer(BASE_MODEL))
     assert specs[1].state_path == "tinker://fake-run/weights/mass-gen1-step00006"
     # The second cycle sampled from the checkpoint of the first cycle, in all three roles.
     second = models.clients[specs[1].model].prompts
@@ -140,6 +142,26 @@ def test_two_cycles_of_mass_train_two_models(tmp_path) -> None:
     assert len(state["models"]) == 3 and len(state["generations"]) == 2
     assert state["sampling"]["requests"] == models.calls
     assert state["sampling"]["prompt_tokens"] > 0
+
+
+@pytest.mark.parametrize("base_model", MODELS[1:])
+def test_a_cycle_runs_with_the_format_of_each_model(tmp_path, base_model) -> None:
+    # The scripted model writes reasoning and tool calls in the format of the model.
+    run, _, service = _run(tmp_path, generations=1, model={"model": base_model})
+    specs = run.run()
+    assert run.completed_generations == 1 and specs[1].base_model == base_model
+    assert specs[1].renderer == renderer_config(resolve_renderer(base_model))
+    plan = json.loads((run.generation_dir(0) / "sft" / "result.json").read_text())["plan"]
+    # Each training turn is the sampled tokens of a record of this renderer.
+    train = plan["train"]
+    assert train["skipped_conversations"] == 0 and train["examples"] > 0
+    assert train["exact_examples"] + train["rewritten_prompt_examples"] == train["examples"]
+    assert plan["renderer_config"] == specs[1].renderer
+    assert service.training_clients[0].base_model == base_model
+    # The trained model wins the evaluation of the scripted run, as with Qwen3.
+    report = evaluate_run(run)
+    assert report["comparisons"][0]["all"]["share"] == 1.0
+    assert report["behavior"]["L0"]["delegation"] == 0 < report["behavior"]["L1"]["delegation"]
 
 
 def test_a_complete_run_does_not_sample_or_train_again(tmp_path) -> None:
@@ -223,10 +245,13 @@ def test_the_sampling_limit_stops_the_run_and_a_higher_limit_continues_it(tmp_pa
         run.run()
     assert not service.training_clients
     used = json.loads(run.state_path.read_text())["sampling"]
-    assert 0 < used["prompt_tokens"] + used["completion_tokens"] <= 150_000
+    # The last request completes, so the count can pass the limit by its sampled tokens.
+    assert 0 < used["prompt_tokens"] <= 150_000
+    total = used["prompt_tokens"] + used["completion_tokens"]
+    assert total <= 150_000 + run.config.model.max_tokens
 
     again, models, service = _run(tmp_path, max_sample_tokens=50_000_000, max_concurrency=1)
-    assert again.budget.used == used["prompt_tokens"] + used["completion_tokens"]
+    assert again.budget.used == total
     assert len(again.run()) == 3
     full, reference, _ = _run(tmp_path / "reference", max_concurrency=1)
     full.run()
@@ -255,8 +280,8 @@ def test_warm_start_and_a_new_adapter_for_each_cycle(tmp_path) -> None:
 def test_a_run_folder_of_a_different_base_model_is_refused(tmp_path) -> None:
     run, _, _ = _run(tmp_path, generations=1)
     run.save_state()
-    other = _config_data(tmp_path, model={"model": "other/model"})
-    with pytest.raises(ValueError, match="contains a run of fake/qwen3"):
+    other = _config_data(tmp_path, model={"model": "Qwen/Qwen3.5-4B"})
+    with pytest.raises(ValueError, match="contains a run of Qwen/Qwen3-8B"):
         MassRun(load_config(other), model_factory=Models())
 
 
@@ -265,11 +290,7 @@ def test_a_role_can_have_a_different_model(tmp_path) -> None:
         _config_data(
             tmp_path,
             generations=1,
-            optimizer_model={
-                "model": "strong/optimizer",
-                "base_model": BASE_MODEL,
-                "renderer_name": RENDERER_NAME,
-            },
+            optimizer_model={"model": "strong/optimizer", "base_model": BASE_MODEL},
         )
     )
     models = Models()
@@ -348,8 +369,7 @@ def test_the_generic_directive_control_gives_each_model_the_same_directive(tmp_p
 
 
 def test_an_external_panel_judges_the_rollouts(tmp_path) -> None:
-    judges = [{"model": name, "base_model": BASE_MODEL, "renderer_name": RENDERER_NAME}
-              for name in ("judge/one", "judge/two")]  # fmt: skip
+    judges = [{"model": name, "base_model": BASE_MODEL} for name in ("judge/one", "judge/two")]
     run, models, _ = _run(
         tmp_path, generations=1, external={"rollouts": 1, "seeds": [42, 43, 44], "judges": judges}
     )
@@ -390,12 +410,13 @@ def test_head_to_head_pairs_rollouts_by_their_index(tmp_path) -> None:
 def test_the_configuration_loads_each_section(tmp_path) -> None:
     config = load_config(_config_data(tmp_path, agent={"allow_exec": True, "loop_limit": 6}))
     assert isinstance(config, MassConfig)
-    assert config.model == ModelSpec(BASE_MODEL, BASE_MODEL, RENDERER_NAME)
+    assert config.model == ModelSpec(BASE_MODEL)
     assert config.search.iterations == 2 and config.collect.candidates == 4
     assert config.agent.allow_exec and config.agent.loop_limit == 6
     assert config.external.seeds == (42, 43) and config.external.rollouts == 2
-    sft = config.sft_config(BASE_MODEL, renderer_name="qwen3", resume_from="tinker://x/weights/y")
-    assert (sft.steps, sft.eval_every, sft.renderer_name) == (6, 3, "qwen3")
+    settings = {"enable_thinking": False}
+    sft = config.sft_config(BASE_MODEL, renderer=settings, resume_from="tinker://x/weights/y")
+    assert (sft.steps, sft.eval_every, sft.renderer) == (6, 3, settings)
     assert sft.resume_from == "tinker://x/weights/y" and sft.lora_rank == 64
 
 
@@ -409,11 +430,40 @@ def test_the_configuration_loads_each_section(tmp_path) -> None:
         ({"colect": {}}, "unknown settings: colect"),
         ({"generations": 0}, "generations must be 1 or more"),
         ({"model": {"model": "m", "temprature": 1}}, "unknown model settings: temprature"),
+        # The renderer settings are checked when the file loads, before a call to Tinker.
+        ({"sft": {"max_train_tokens": 10, "renderer": {}}}, "the run sets sft.renderer"),
+        ({"model": {"model": BASE_MODEL, "renderer_name": "qwen3"}}, "renderer_name is from"),
+        ({"model": {"model": BASE_MODEL, "renderer": "qwen3"}}, "must be a mapping"),
+        ({"model": {"model": BASE_MODEL, "renderer": {"thinking": 1}}}, "unknown field"),
+        ({"model": {"model": "new/model"}}, "has no default renderer"),
+        ({"model": {"model": "new/model", "renderer": {"renderer": "Qwen35"}}}, "complete"),
+        ({"optimizer_model": {"model": "new/model"}}, "has no default renderer"),
     ],
 )
 def test_the_configuration_refuses_wrong_settings(tmp_path, overrides, message) -> None:
     with pytest.raises(ValueError, match=message):
         load_config(_config_data(tmp_path, **overrides))
+
+
+def test_the_renderer_settings_of_a_model_change_its_default_renderer(tmp_path) -> None:
+    settings = {"enable_thinking": False}
+    model = {"model": "Qwen/Qwen3.5-4B", "renderer": settings}
+    config = load_config(_config_data(tmp_path, model=model))
+    assert config.model.renderer == settings
+    default = renderer_config(resolve_renderer("Qwen/Qwen3.5-4B"))
+    assert default["enable_thinking"] is True
+    changed = renderer_config(resolve_renderer("Qwen/Qwen3.5-4B", settings))
+    assert changed == {**default, "enable_thinking": False}
+    # A complete config also selects a renderer for a model that has no default renderer.
+    assert renderer_config(resolve_renderer("new/model", changed)) == changed
+    # A model of another platform has no renderer. A checkpoint gets its base model later.
+    load_config(
+        _config_data(
+            tmp_path,
+            external={"judges": [{"model": "gpt-5.5", "platform": "openai"}]},
+            evaluator_model={"model": "tinker://run/sampler_weights/x"},
+        )
+    )
 
 
 def test_the_tasks_file_can_be_next_to_the_configuration(tmp_path, monkeypatch) -> None:
@@ -486,7 +536,12 @@ def test_an_evaluation_that_the_limit_stops_keeps_the_count_of_its_tokens(tmp_pa
     with pytest.raises(SamplingBudgetExceeded):
         evaluate_run(limited)
     saved = json.loads(limited.state_path.read_text())["sampling"]
-    assert used < saved["prompt_tokens"] + saved["completion_tokens"] <= used + 60_000
+    # No request starts at the limit, so the prompt tokens stay below it. A request that is
+    # in progress completes. Thus the count can pass the limit by the sampled tokens of one
+    # request for each thread.
+    in_progress = limited.config.max_concurrency * limited.config.model.max_tokens
+    assert used < saved["prompt_tokens"] + saved["completion_tokens"] <= used + 60_000 + in_progress
+    assert saved["prompt_tokens"] <= used + 60_000
 
     again, _, _ = _run(tmp_path, generations=1, max_sample_tokens=used + 60_000)
     assert again.budget.used == saved["prompt_tokens"] + saved["completion_tokens"]

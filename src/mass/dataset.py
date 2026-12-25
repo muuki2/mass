@@ -35,7 +35,7 @@ import numpy as np
 import tinker
 import torch
 from camel_tinker import Conversation, MessageTransform, build_conversations
-from camel_tinker.rendering import ConversionError, conversation_to_checked_examples
+from camel_tinker.rendering import ConversionError, Renderer, conversation_to_checked_examples
 from tinker_cookbook.supervised.common import datum_from_model_input_weights
 
 from .executor import Episode
@@ -319,10 +319,9 @@ def split_windows(
 
 def render_windows(
     conversations: Iterable[Conversation],
-    renderer: Any,
+    renderer: Renderer,
     *,
     base_model: str,
-    renderer_name: str,
     max_window_tokens: int = 49_152,
     context_tokens: int = 8_192,
     pack: bool = True,
@@ -332,8 +331,9 @@ def render_windows(
     Args:
         conversations: The output of :func:`episode_conversations`.
         renderer: The renderer that the model uses at inference.
-        base_model: The base model of the tokenizer of ``renderer``.
-        renderer_name: The registry name of ``renderer``.
+        base_model: The base model that sampled the conversations. A turn uses
+            its sampled tokens only if the record has this base model and the
+            settings of ``renderer``.
         max_window_tokens: The largest length of a window (L_max). The paper
             uses 49,152.
         context_tokens: The largest length of the earlier text at the start of
@@ -352,7 +352,6 @@ def render_windows(
                 conversation.tools,
                 renderer,
                 base_model=base_model,
-                renderer_name=renderer_name,
             )
         except ConversionError as exc:
             logger.warning(

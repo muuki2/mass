@@ -3,13 +3,17 @@
 With this module, the full MASS loop runs on one machine without a network
 connection and without an API key:
 
-* :func:`fake_tokenizer` has one token for each byte and one token for each
-  Qwen chat marker. The real tinker-cookbook Qwen3 renderer works with it.
+* The renderers are the real renderers of ``tml-renderers``. Each renderer
+  contains its real tokenizer. Thus the fakes need no download.
 * :class:`PolicySamplingClient` is a Tinker sampling client that gets the text
   of each completion from a function (a policy).
 * :class:`FakeServiceClient` makes training clients that record each call.
 * :func:`team_policy` plays all roles of a MASS run: the orchestrator, the
   workers, the evaluator and the optimizer.
+
+A policy writes each completion in the format of Qwen3. For a model that has a
+different format, the sampling client changes the completion into the format
+of that model. Thus one policy tests each model of :data:`MODELS`.
 
 The fakes follow the fakes of the camel-tinker tests. They show that the code
 paths are correct. They do not show that a model improves.
@@ -21,35 +25,40 @@ import asyncio
 import json
 import re
 import threading
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from typing import Any, Generic, TypeVar
 
 import numpy as np
 import tinker
-from tinker_cookbook.renderers import Renderer, get_renderer
-from tokenizers import Tokenizer, decoders, models, pre_tokenizers
-from transformers import PreTrainedTokenizerFast
+from camel_tinker.rendering import (
+    STOP_SEQUENCE,
+    ConversionError,
+    Parser,
+    Renderer,
+    conversation_to_examples,
+    parse_completion,
+    render_prompt,
+)
 
-from .models import ModelSpec, SamplingBudget, TinkerModel
+from .models import ModelSpec, SamplingBudget, TinkerModel, resolve_renderer
 from .prompts import EVALUATOR_SYSTEM, OPTIMIZER_SYSTEM, WORKER_SYSTEM
 
 __all__ = [
     "BASE_MODEL",
     "END",
+    "MODELS",
     "PROPOSAL_QUALITIES",
-    "RENDERER_NAME",
     "FakeFuture",
     "FakeServiceClient",
     "FakeTrainingClient",
     "Policy",
     "PolicySamplingClient",
+    "completion_tokens",
     "decode",
     "encode",
     "fake_model",
-    "fake_renderer",
-    "fake_tokenizer",
     "first_user_message",
     "judge_policy",
     "optimizer_policy",
@@ -57,62 +66,110 @@ __all__ = [
     "proposal",
     "team_policy",
     "tool_call",
+    "tool_results",
     "worker_policy",
 ]
 
 T = TypeVar("T")
 
-BASE_MODEL = "fake/qwen3"
-"""The base model name of the fake model."""
+BASE_MODEL = "Qwen/Qwen3-8B"
+"""The base model of the fake model. The fakes use its real renderer and tokenizer."""
 
-RENDERER_NAME = "qwen3"
-"""The tinker-cookbook renderer of the fake model."""
+MODELS = ("Qwen/Qwen3-8B", "Qwen/Qwen3.5-4B", "Qwen/Qwen3.8-27B", "Qwen/Qwen4-35B-A3B")
+"""The base models that the fakes can play, each with its default renderer.
+
+The four models write reasoning and tool calls in three different formats."""
 
 END = "<|im_end|>"
-"""The stop token that ends each completion."""
+"""The end token of a completion. A policy puts it at the end of a complete response."""
 
 Policy = Callable[[str, tinker.SamplingParams], str]
-"""A function that gets the text of a prompt and gives the text of the completion."""
+"""A function that gets the text of a prompt and gives the text of the completion.
+
+The completion has the format of Qwen3: an optional ``<think>`` block, then
+text, then tool calls (see :func:`tool_call`), then :data:`END`."""
 
 
 @cache
-def fake_tokenizer() -> Any:
-    """Return a tokenizer with one token for each byte and for each Qwen chat marker."""
-    vocab = {ch: i for i, ch in enumerate(sorted(pre_tokenizers.ByteLevel.alphabet()))}
-    backend = Tokenizer(models.BPE(vocab=vocab, merges=[]))
-    backend.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False)
-    backend.decoder = decoders.ByteLevel()
-    make: Any = PreTrainedTokenizerFast
-    tokenizer = make(tokenizer_object=backend, name_or_path=BASE_MODEL)
-    tokenizer.add_special_tokens(
-        {"additional_special_tokens": ["<|im_start|>", "<|im_end|>", "<|endoftext|>"]}
-    )
-    tokenizer.add_tokens(
-        [
-            "<think>",
-            "</think>",
-            "<tool_call>",
-            "</tool_call>",
-            "<tool_response>",
-            "</tool_response>",
-        ]
-    )
-    return tokenizer
+def _renderer(base_model: str) -> Renderer:
+    return resolve_renderer(base_model)
 
 
-def fake_renderer(name: str = RENDERER_NAME) -> Renderer:
-    """Return a real tinker-cookbook renderer that uses :func:`fake_tokenizer`."""
-    return get_renderer(name, fake_tokenizer(), model_name=BASE_MODEL)
+@cache
+def _special_tokens(base_model: str) -> re.Pattern[str]:
+    tokenizer: Any = _renderer(base_model).tokenizer
+    specials = sorted(tokenizer.all_special_tokens, key=len, reverse=True)
+    return re.compile("|".join(map(re.escape, specials)))
 
 
-def encode(text: str) -> list[int]:
-    """Change text into the token IDs of the fake tokenizer."""
-    return list(fake_tokenizer().encode(text, add_special_tokens=False))
+def encode(text: str, base_model: str = BASE_MODEL) -> list[int]:
+    """Change text into token IDs as the model writes it: a special token is one ID."""
+    tokenizer: Any = _renderer(base_model).tokenizer
+    tokens: list[int] = []
+    position = 0
+    for match in _special_tokens(base_model).finditer(text):
+        tokens.extend(tokenizer.encode_ordinary(text[position : match.start()]))
+        tokens.append(tokenizer.encode_special(match.group()))
+        position = match.end()
+    tokens.extend(tokenizer.encode_ordinary(text[position:]))
+    return tokens
 
 
-def decode(tokens: Sequence[int]) -> str:
-    """Change token IDs of the fake tokenizer into text."""
-    return str(fake_tokenizer().decode(list(tokens)))
+def decode(tokens: Sequence[int], base_model: str = BASE_MODEL) -> str:
+    """Change token IDs into text. The special tokens stay in the text."""
+    tokenizer: Any = _renderer(base_model).tokenizer
+    return str(tokenizer.decode([int(token) for token in tokens]))
+
+
+@cache
+def _script_parser() -> Parser:
+    """A parser for the format of the policies, which is the format of Qwen3."""
+    return render_prompt(_renderer(BASE_MODEL), [{"role": "user", "content": "x"}], None)[1]
+
+
+def completion_tokens(
+    text: str, base_model: str = BASE_MODEL, renderer: Renderer | None = None
+) -> list[int]:
+    """Return the tokens that a model writes for the completion of a policy.
+
+    Args:
+        text: A completion in the format of Qwen3.
+        base_model: The model that writes the completion. A model of
+            :data:`MODELS`.
+        renderer: The renderer of the model, if it is not the default renderer
+            of ``base_model``.
+
+    Returns:
+        For Qwen3 with its default renderer, the tokens of ``text``. For
+        another model or another renderer, the tokens of the same reasoning,
+        text and tool calls in that format. A model without reasoning writes
+        no reasoning. A completion without :data:`END` is not complete. Its
+        tokens are the tokens of ``text`` for each model.
+    """
+    if base_model == BASE_MODEL and renderer is None:
+        return encode(text)
+    parsed = parse_completion(_renderer(BASE_MODEL), _script_parser(), encode(text))
+    if parsed.termination != STOP_SEQUENCE:
+        return encode(text, base_model)
+    # The renderer of the model writes the response as a training example. The
+    # tokens with a weight are the tokens that the model writes.
+    writer = renderer if renderer is not None else _renderer(base_model)
+    message = dict(parsed.message)
+    user = {"role": "user", "content": "x"}
+    try:
+        examples = conversation_to_examples([user, message], None, writer)
+    except ConversionError:
+        # The renderer has no reasoning, for example Qwen3.5 with enable_thinking off.
+        message.pop("reasoning_content", None)
+        examples = conversation_to_examples([user, message], None, writer)
+    model_input, weights = examples[-1]
+    ids = model_input.to_ints()
+    return [int(token) for token, weight in zip(ids, weights.tolist(), strict=True) if weight > 0]
+
+
+def tool_results(prompt: str) -> int:
+    """Return the number of tool results in the text of a prompt."""
+    return prompt.count("<tool_response>") + prompt.count("<|im_start|>tool\n")
 
 
 class FakeFuture(Generic[T]):
@@ -138,13 +195,24 @@ class PolicySamplingClient:
 
     Args:
         policy: The function that gives the completions.
+        base_model: The model that the client plays. A model of :data:`MODELS`.
+        renderer: The settings of the renderer of the model, as
+            ``ModelSpec.renderer`` has them. The default is the default
+            renderer of ``base_model``.
 
     Attributes:
         prompts: The text of each prompt that the client got, in sequence.
     """
 
-    def __init__(self, policy: Policy) -> None:
+    def __init__(
+        self,
+        policy: Policy,
+        base_model: str = BASE_MODEL,
+        renderer: Mapping[str, Any] | None = None,
+    ) -> None:
         self.policy = policy
+        self.base_model = base_model
+        self._renderer = None if renderer is None else resolve_renderer(base_model, renderer)
         self.prompts: list[str] = []
         self._lock = threading.Lock()
 
@@ -161,10 +229,11 @@ class PolicySamplingClient:
         **_: Any,
     ) -> FakeFuture[tinker.SampleResponse]:
         """Return the completion of the policy. ``max_tokens`` cuts a long completion."""
-        text = decode(prompt.to_ints())
+        text = decode(prompt.to_ints(), self.base_model)
         with self._lock:
             self.prompts.append(text)
-        tokens = encode(self.policy(text, sampling_params))
+        completion = self.policy(text, sampling_params)
+        tokens = completion_tokens(completion, self.base_model, self._renderer)
         stop_reason: Any = "stop"
         if sampling_params.max_tokens is not None and len(tokens) > sampling_params.max_tokens:
             tokens, stop_reason = tokens[: sampling_params.max_tokens], "length"
@@ -180,32 +249,37 @@ class PolicySamplingClient:
 
     def get_base_model(self) -> str:
         """Return the base model name of the fake model."""
-        return BASE_MODEL
+        return self.base_model
 
 
 def fake_model(
     policy: Policy,
     *,
-    model: str = BASE_MODEL,
+    model: str | None = None,
+    base_model: str = BASE_MODEL,
+    renderer: Mapping[str, Any] | None = None,
     budget: SamplingBudget | None = None,
     max_tokens: int = 4096,
 ) -> TinkerModel:
     """Return a :class:`mass.models.TinkerModel` that samples from a policy.
 
-    The model loads no tokenizer and makes no Tinker client.
+    The model makes no Tinker client.
 
     Args:
         policy: The function that gives the completions.
         model: The model name, or a ``tinker://`` path for a fake checkpoint.
+            The default is ``base_model``.
+        base_model: The model that the fake plays. A model of :data:`MODELS`.
+        renderer: The settings of the renderer, as ``ModelSpec.renderer`` has
+            them. The default is the default renderer of ``base_model``.
         budget: A sampling budget.
         max_tokens: The largest length of one completion.
     """
     spec = ModelSpec(
-        model=model, base_model=BASE_MODEL, renderer_name=RENDERER_NAME, max_tokens=max_tokens
+        model=model or base_model, base_model=base_model, renderer=renderer, max_tokens=max_tokens
     )
-    return TinkerModel(
-        spec, budget=budget, sampling_client=PolicySamplingClient(policy), renderer=fake_renderer()
-    )
+    client = PolicySamplingClient(policy, base_model, renderer)
+    return TinkerModel(spec, budget=budget, sampling_client=client)
 
 
 # Training ------------------------------------------------------------------
@@ -359,7 +433,7 @@ class FakeServiceClient:
 
 
 def tool_call(name: str, **arguments: Any) -> str:
-    """Return the text of one tool call, in the format of the Qwen3 renderer."""
+    """Return the text of one tool call, in the format of Qwen3."""
     body = json.dumps({"name": name, "arguments": arguments})
     return f"<tool_call>\n{body}\n</tool_call>{END}"
 
@@ -425,7 +499,7 @@ def worker_policy(prompt: str) -> str:
     assignment. A reviewer reads the solution and edits it.
     """
     assignment = first_user_message(prompt)
-    step = prompt.count("<tool_response>")
+    step = tool_results(prompt)
     if "REVIEW" in assignment:
         if step == 0:
             return tool_call("read_file", path="src/solution.py", start_line=1, max_lines=400)
@@ -458,7 +532,7 @@ def orchestrator_policy(
     match = re.search(r"quality=(\d+)", task)
     quality = int(match.group(1)) if match else 0
     score = 10 * quality + (seed or 0) % 5 + bonus
-    step = prompt.count("<tool_response>")
+    step = tool_results(prompt)
     thinking = "<think>\nI follow the plan.\n</think>\n\n"
     if not delegate:
         if step == 0:

@@ -61,7 +61,6 @@ class MassRun:
         model_factory: A function that makes the model of a spec. The default
             makes a :class:`mass.models.TinkerModel`, or a
             :class:`mass.models.CamelModel` for another platform.
-        renderer: A renderer for the fine-tuning, so that the run loads none.
     """
 
     def __init__(
@@ -70,14 +69,12 @@ class MassRun:
         *,
         service_client: Any = None,
         model_factory: ModelFactory | None = None,
-        renderer: Any = None,
     ) -> None:
         self.config = config
         self.run_dir = Path(config.run_dir)
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self._service_client = service_client
         self._model_factory = model_factory or self._default_factory
-        self._renderer = renderer
         self._models: dict[str, BackendFactory] = {}
         self._models_changed = False
         self._warm_started: dict[int, set[str]] = {}
@@ -267,7 +264,8 @@ class MassRun:
         spec = self.model_specs[generation]
         agent: Any = self.model(spec)
         base_model = str(getattr(agent, "base_model", None) or spec.base_model or spec.model)
-        renderer_name = getattr(agent, "renderer_name", None) or spec.renderer_name
+        # The complete settings of the renderer that sampled the teachers.
+        renderer = getattr(agent, "renderer_config", None) or spec.renderer
         resume = None
         if config.continue_adapter and generation > 0:
             resume = spec.state_path or spec.model
@@ -284,13 +282,12 @@ class MassRun:
             validation,
             config.sft_config(
                 base_model,
-                renderer_name=renderer_name,
+                renderer=renderer,
                 resume_from=resume,
                 checkpoint_prefix=f"{config.name}-gen{generation + 1}",
             ),
             dry_run=dry_run,
             service_client=self._service_client,
-            renderer=self._renderer or getattr(agent, "renderer", None),
             on_checkpoint=on_checkpoint,
         )
         name = "plan.json" if dry_run else "result.json"
@@ -367,7 +364,7 @@ class MassRun:
             self.model_specs[generation],
             model=result.sampler_path,
             base_model=result.base_model,
-            renderer_name=result.renderer_name,
+            renderer=result.renderer_config,
             state_path=result.state_path,
         )
         # A cycle that runs again replaces its model and removes the later models.

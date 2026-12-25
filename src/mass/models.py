@@ -20,7 +20,7 @@ from typing import Any, Protocol
 
 from camel.models import BaseModelBackend, ModelFactory
 from camel_tinker import TrajectoryRecorder, create_tinker_model
-from camel_tinker.rendering import load_renderer, resolve_renderer_name
+from camel_tinker.rendering import Renderer, RendererConfig, load_renderer, renderer_config
 
 __all__ = [
     "BackendFactory",
@@ -30,6 +30,7 @@ __all__ = [
     "SamplingBudgetExceeded",
     "TinkerModel",
     "complete",
+    "resolve_renderer",
 ]
 
 
@@ -37,6 +38,53 @@ logger = logging.getLogger(__name__)
 
 CONTEXT_RESERVE_TOKENS = 2048
 """The part of the context length that stays free for the tool definitions and the template."""
+
+
+def resolve_renderer(
+    base_model: str, settings: Renderer | Mapping[str, Any] | None = None
+) -> Renderer:
+    """Return the renderer of a base model, with the settings that you give.
+
+    The renderers come from the ``tml-renderers`` package. A renderer contains
+    its tokenizer. Thus this function needs no download and no Tinker key.
+
+    Args:
+        base_model: A Tinker base model name, for example ``"Qwen/Qwen3.5-4B"``.
+        settings: One of these:
+
+            * ``None``: the function returns the default renderer of the model.
+            * A mapping of renderer settings, for example
+              ``{"enable_thinking": False}``. The settings that you do not give
+              come from the default renderer of the model. Thus a configuration
+              file names only the settings that it changes. A complete renderer
+              config, as ``renderer.to_config()`` gives it, is also correct.
+            * A renderer: the function returns it without a change.
+
+    Raises:
+        ValueError: If the model has no default renderer and the settings are
+            not a complete renderer config, or if a setting is not correct.
+        TypeError: If ``settings`` is a renderer name. mass 0.1 used names.
+    """
+    if not isinstance(settings, Mapping):
+        return load_renderer(base_model, settings)
+    try:
+        default = renderer_config(load_renderer(base_model))
+    except ValueError:
+        default = {}
+    same_class = settings.get("renderer", default.get("renderer")) == default.get("renderer")
+    merged = {**default, **settings} if same_class else dict(settings)
+    try:
+        return load_renderer(base_model, merged)
+    except ValueError as exc:
+        hint = (
+            f"the default renderer of the model has the settings {default}"
+            if default
+            else "the model has no default renderer, so give a complete renderer config"
+        )
+        raise ValueError(
+            f"the renderer settings {dict(settings)} are not correct for {base_model}: {exc}; "
+            f"{hint}"
+        ) from exc
 
 
 class SamplingBudgetExceeded(RuntimeError):
@@ -194,9 +242,11 @@ class ModelSpec:
             For another platform, the model name of that platform.
         base_model: The base model of a checkpoint. A base model name does not
             need it.
-        renderer_name: The tinker-cookbook renderer. The default is the
-            renderer that tinker-cookbook recommends for the base model. Use
-            the same renderer for sampling and for training.
+        renderer: The settings of the renderer, for example
+            ``{"enable_thinking": False}``. The default is the default
+            renderer of the base model. The settings that you do not give come
+            from that renderer (see :func:`resolve_renderer`). Sampling and
+            training use the same renderer.
         platform: ``"tinker"``, or the name of a CAMEL model platform, for
             example ``"openai"`` or ``"anthropic"``. Use the other platforms
             only for the external judges and for ablations of the model roles.
@@ -219,7 +269,7 @@ class ModelSpec:
 
     model: str
     base_model: str | None = None
-    renderer_name: str | None = None
+    renderer: Mapping[str, Any] | None = None
     platform: str = "tinker"
     state_path: str | None = None
     temperature: float = 0.6
@@ -232,7 +282,8 @@ class ModelSpec:
 
     def to_dict(self) -> dict[str, Any]:
         """Return a dict that you can write as JSON."""
-        return {**self.__dict__, "params": dict(self.params)}
+        renderer = None if self.renderer is None else dict(self.renderer)
+        return {**self.__dict__, "params": dict(self.params), "renderer": renderer}
 
     @property
     def key(self) -> str:
@@ -244,10 +295,22 @@ class ModelSpec:
         """Make a spec from a dict, or from a model name."""
         if isinstance(data, str):
             return cls(model=data)
+        if "renderer_name" in data:
+            raise ValueError(
+                "the model setting renderer_name is from mass 0.1, which used renderer names; "
+                "give the settings of the renderer as renderer, for example "
+                "renderer: {enable_thinking: false}"
+            )
         known = {key: value for key, value in data.items() if key in cls.__dataclass_fields__}
         unknown = sorted(set(data) - set(known))
         if unknown:
             raise ValueError(f"unknown model settings: {', '.join(unknown)}")
+        renderer = known.get("renderer")
+        if renderer is not None and not isinstance(renderer, Mapping):
+            raise ValueError(
+                f"the model setting renderer must be a mapping of renderer settings, not "
+                f"{renderer!r}; for example renderer: {{enable_thinking: false}}"
+            )
         return cls(**known)
 
 
@@ -255,8 +318,8 @@ class ModelSpec:
 class TinkerModel:
     """One Tinker model that gives a CAMEL backend to each agent.
 
-    The first backend makes the Tinker sampling client and loads the renderer.
-    All later backends use them again. camel-tinker makes the backends with its
+    The first backend makes the renderer and the Tinker sampling client. All
+    later backends use them again. camel-tinker makes the backends with its
     native transport. Thus the records contain the sampled token IDs and a
     fingerprint of each prompt.
 
@@ -265,19 +328,16 @@ class TinkerModel:
         budget: A limit on the sampled tokens. All backends count against it.
         service_client: A Tinker service client to use.
         sampling_client: A sampling client to use, so that the model makes none.
-        renderer: A renderer to use, so that the model loads none. It needs
-            ``spec.base_model`` and ``spec.renderer_name``.
     """
 
     spec: ModelSpec
     budget: SamplingBudget | None = None
     service_client: Any = None
     sampling_client: Any = None
-    renderer: Any = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _ready: bool = field(default=False, repr=False)
     _base_model: str = field(default="", repr=False)
-    _renderer_name: str = field(default="", repr=False)
+    _renderer: Renderer | None = field(default=None, repr=False)
     _context_known: bool = field(default=False, repr=False)
     _context_tokens: int | None = field(default=None, repr=False)
 
@@ -291,6 +351,11 @@ class TinkerModel:
             if self._ready:
                 return
             checkpoint = self.spec.model.startswith("tinker://")
+            base_model = self.spec.base_model or (None if checkpoint else self.spec.model)
+            # Made before the sampling client if possible. Thus a model without a
+            # renderer stops the run before it uses Tinker.
+            if base_model is not None:
+                self._renderer = resolve_renderer(base_model, self.spec.renderer)
             if self.sampling_client is None:
                 import tinker
 
@@ -302,15 +367,10 @@ class TinkerModel:
                     else service.create_sampling_client(base_model=self.spec.model)
                 )
                 self.sampling_client = future.result()
-            base_model = self.spec.base_model
             if base_model is None:
-                base_model = (
-                    str(self.sampling_client.get_base_model()) if checkpoint else self.spec.model
-                )
+                base_model = str(self.sampling_client.get_base_model())
+                self._renderer = resolve_renderer(base_model, self.spec.renderer)
             self._base_model = base_model
-            self._renderer_name = resolve_renderer_name(base_model, self.spec.renderer_name)
-            if self.renderer is None:
-                self.renderer = load_renderer(base_model, self._renderer_name)
             if self.budget is not None:
                 self.sampling_client = _MeteredSamplingClient(self.sampling_client, self.budget)
             self._ready = True
@@ -322,10 +382,16 @@ class TinkerModel:
         return self._base_model
 
     @property
-    def renderer_name(self) -> str:
-        """The name of the renderer that the backends use."""
+    def renderer(self) -> Renderer:
+        """The renderer that the backends use."""
         self._ensure()
-        return self._renderer_name
+        assert self._renderer is not None
+        return self._renderer
+
+    @property
+    def renderer_config(self) -> RendererConfig:
+        """The complete settings of the renderer. Give them to the fine-tuning."""
+        return renderer_config(self.renderer)
 
     @property
     def context_tokens(self) -> int | None:
@@ -398,8 +464,7 @@ class TinkerModel:
         return create_tinker_model(
             self.spec.model,
             base_model=self._base_model,
-            renderer_name=self._renderer_name,
-            renderer=self.renderer,
+            renderer=self._renderer,
             sampling_client=self.sampling_client,
             model_config_dict=config,
             recorder=recorder,
