@@ -174,23 +174,30 @@ Then the function makes windows:
   supervised token the same loss in the two forms, because the tokens before it are the same.
   The function compares the token IDs, so it needs no knowledge of the renderer.
 - **When packing applies.** It applies when the history that the model gets is the text that
-  the model wrote. It does not apply to a turn with reasoning: CAMEL does not send the
-  reasoning of a turn back to the model, so the next prompt has different tokens. For such a
-  model, each turn stays one example, and the token cost increases with the square of the
-  number of turns. A renderer without reasoning packs fully: each conversation is one
-  sequence, as in the paper.
+  the model wrote. By default, it does not apply to a turn with reasoning: CAMEL does not send
+  the reasoning of a turn back to the model, so the next prompt has different tokens. Then
+  each turn stays one example, and the token cost increases with the square of the number of
+  turns. There are two methods to train each conversation as one sequence, as in the paper:
+  - `model.send_reasoning: true` sends the reasoning back. The model then gets the tokens
+    that it wrote, and the prompt of a turn continues the turn before it.
+  - A renderer without reasoning (`renderer: {enable_thinking: false}` for Qwen3.5,
+    `renderer: {support_thinking: false}` for Qwen3.8 and Qwen4).
 
-  | Renderer in the scripted run | Windows for 9 turns of 3 conversations | Tokens |
-  | --- | --- | --- |
-  | Qwen3, default | 5: the turns without reasoning are joined | 60% |
-  | Qwen4, default | 5: the turns without reasoning are joined | 60% |
-  | Qwen3.5 and Qwen3.8, default | 9: no turn is joined | 100% |
-  | Qwen3.5 with `enable_thinking: false` | 3: one for each conversation | 35% |
-  | Qwen3.8 and Qwen4 with `support_thinking: false` | 3: one for each conversation | 35% |
+  We measured one scripted episode with 9 turns in 3 conversations. The script writes
+  reasoning in each turn. The numbers are almost the same for Qwen3, Qwen3.5, Qwen3.8 and
+  Qwen4:
 
-  A model that reasons writes reasoning in each turn. Thus, with a default renderer, expect
-  no packing in a run on Tinker. The training plan gives the numbers of your run before you
-  pay for the training.
+  | Setting | Windows | Training tokens | Prompt tokens of the sampling |
+  | --- | --- | --- | --- |
+  | Default | 9: one for each turn | 100% | 100% |
+  | `send_reasoning: true` | 3: one for each conversation | 36% | 101% |
+  | A renderer without reasoning | 3: one for each conversation | 34% to 35% | 97% to 100% |
+
+  The script writes one short sentence of reasoning in a turn. A model writes much more. Thus, with
+  `send_reasoning`, expect a larger increase of the prompt tokens in a run on Tinker. A
+  turn is joined only if the renderer writes the reasoning as the model wrote it, token for
+  token. The training plan gives the numbers of your run before you pay for the training.
+  [Configuration](configuration.md#reasoning-in-the-history) tells more.
 - **The window limit.** A sequence that is longer than `max_window_tokens` (49,152 in the
   paper) becomes more than one window. A later window starts with up to `context_tokens`
   (8,192) of the earlier text, without loss. A supervised token has loss in one window only.

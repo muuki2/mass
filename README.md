@@ -41,7 +41,7 @@ flowchart LR
 
 - **This is an independent implementation.** It does not use the code of the authors, and it
   is not a product of Sakana AI, UC Berkeley, CAMEL-AI.org or Thinking Machines.
-- **The code is tested offline.** 210 tests run the full loop with a scripted model and a fake
+- **The code is tested offline.** 218 tests run the full loop with a scripted model and a fake
   Tinker service: workflow search, teacher collection, the tournament, the dataset, training,
   checkpoint selection, a second cycle, and the evaluation. They also test what happens when
   a model call fails, when a limit stops a run, and when a run continues. The tests use the
@@ -61,10 +61,11 @@ flowchart LR
   each response and a fingerprint of each prompt. The training windows use these tokens. The
   plan tells you how many turns are the same as inference.
 - **Exact packing.** If one training example is the start of the next example, the two are one
-  sequence with two loss spans. This gives the same loss for fewer tokens. It applies to the
-  turns without reasoning. In the scripted offline run, a renderer without reasoning trains
-  each conversation as one sequence, with 35% of the tokens. A model that reasons in each
-  turn gets no packing. See [Method](docs/method.md#windows).
+  sequence with two loss spans. This gives the same loss for fewer tokens. By default, a model
+  that reasons in each turn gets no packing, because CAMEL removes the reasoning from the
+  history. With `model.send_reasoning: true`, the model gets its reasoning back, and each
+  conversation trains as one sequence. In the scripted offline run, this needs 36% of the
+  training tokens. See [Method](docs/method.md#windows).
 - **Hard limits on cost.** `max_sample_tokens` limits all sampling of a run.
   `sft.max_train_tokens` limits the training of a cycle. The training plan gives the exact
   number of tokens before a call to Tinker.
@@ -87,8 +88,8 @@ You need Python 3.11 or later.
 pip install "mass-rsi @ git+https://github.com/muuki2/mass"
 ```
 
-mass needs camel-tinker 0.3.0 or later, which uses the renderers of the `tml-renderers`
-package.
+You also need `git`: mass takes camel-tinker from its repository, at the commit of the pull
+request that adds `send_reasoning`. PyPI does not have that version of camel-tinker yet.
 
 For development:
 
@@ -125,6 +126,8 @@ plan and the evaluation tables. The files of the run are in `runs/demo/run`. The
 steps of the method. It does not show that a model improves.
 
 `--model Qwen/Qwen3.8-27B` runs the demo with the renderer and the tokenizer of that model.
+`--send-reasoning` sends the reasoning of the earlier turns back to the model. Compare the
+training plan with and without it.
 
 ## Run on Tinker
 

@@ -57,12 +57,17 @@ the evaluation stops with the error. It does not count the comparison as a tie.
   They limit the length of an episode.
 - Set `model.max_tokens`. It limits each completion.
 - Set `evaluator.digest_chars`. It limits the size of each comparison.
-- Use a renderer without reasoning if the task permits it, for example
-  `renderer: {enable_thinking: false}` for Qwen3.5. Then exact packing joins the turns of a
-  conversation. In the scripted offline run, training then needs 35% of the tokens. With a
-  default renderer, a model that reasons gets no packing. See [Method](method.md#windows) and
-  [Configuration](configuration.md#the-renderer). This changes what the model writes, so it
-  is a decision about your experiment, not only about the cost.
+- Train each conversation as one sequence. By default, a model that reasons gets no packing:
+  each turn is one training example with its full history. There are two methods to change
+  this. In the scripted offline run, training then needs approximately 35% of the tokens.
+  - `model.send_reasoning: true` keeps the reasoning and sends it back to the model. The
+    requests of the sampling then have more prompt tokens. See
+    [Configuration](configuration.md#reasoning-in-the-history).
+  - A renderer without reasoning, for example `renderer: {enable_thinking: false}` for
+    Qwen3.5. See [Configuration](configuration.md#the-renderer).
+
+  The two methods change what the model gets or writes. Thus they are decisions about your
+  experiment, and not only about the cost. [Method](method.md#windows) has the numbers.
 - Use `warm_start: true` for the cycles after the first. The search then starts from a
   workflow that is already good.
 

@@ -23,6 +23,10 @@ model:
   # the reasoning off (docs/configuration.md#the-renderer):
   # renderer:
   #   support_thinking: false
+  # To keep the reasoning and also train each conversation as one sequence, send the
+  # reasoning of the earlier turns back to the model. The requests then have more prompt
+  # tokens. See docs/configuration.md#reasoning-in-the-history.
+  # send_reasoning: true
   temperature: 0.6          # Appendix C.5.
   top_p: 0.95
   top_k: 20

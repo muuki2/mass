@@ -6,11 +6,49 @@ This file records all important changes to this project. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+This version adds a setting that sends the reasoning of the earlier turns of an agent back
+to the model. Then a conversation with reasoning trains as one sequence. The default behavior
+does not change.
+
+### Added
+
+- `model.send_reasoning` (`ModelSpec.send_reasoning`). CAMEL removes the reasoning of a turn
+  when it sends the history of an agent to the model. With `send_reasoning: true`,
+  camel-tinker puts the reasoning back into each request.
+  - The prompt of a turn then starts with the prompt and the sampled tokens of the turn
+    before it. Thus exact packing joins the turns of a conversation with reasoning.
+  - We measured one scripted episode in which each turn has reasoning, with the renderers of
+    Qwen3, Qwen3.5, Qwen3.8 and Qwen4. Without the setting, the 9 turns are 9 windows. With
+    it, they are 3 windows, one for each conversation, with 36% of the training tokens. The
+    sampling has 1% more prompt tokens. The script writes one short sentence of reasoning in
+    a turn. A model writes much more, so expect a larger increase on Tinker.
+  - The context limit of an agent counts the reasoning. A trained checkpoint keeps the
+    setting.
+  - The setting is for a Tinker model. For a model of another platform, it is an error.
+- `mass.testing.team_policy(workers_think=True)`: a scripted model that writes reasoning in
+  each turn of each agent. `examples/offline_demo.py` uses it, and it has the option
+  `--send-reasoning`.
+
 ### Changed
 
-- camel-tinker 0.3.0 is on PyPI. The requirement is `camel-tinker>=0.3.0`. Version 0.2.0
-  took camel-tinker from its repository, at a fixed commit. The installation and the Docker
-  images no longer need `git`.
+- `model.send_reasoning` needs the `send_reasoning` option of camel-tinker, which is for its
+  version 0.4.0. PyPI does not have that version yet. Thus `pyproject.toml` takes
+  camel-tinker from its repository, at the commit of the pull request that adds the option
+  (<https://github.com/muuki2/camel-tinker/pull/4>). The installation needs `git`.
+
+### Known issues
+
+The known issues of version 0.2.0 apply to this version too, with these changes:
+
+- We tested `send_reasoning` only offline, with the real renderers. The tests do not show how
+  a model behaves with its earlier reasoning in the prompt.
+- A turn is joined with the turn before it only if the renderer writes the reasoning as the
+  model wrote it, token for token. The scripted reasoning is one line of text. We did not
+  examine the reasoning of a model on Tinker.
+- After a context summary of CAMEL, the conversation continues without the earlier
+  reasoning.
 
 ## [0.2.0] - 2026-12-25
 

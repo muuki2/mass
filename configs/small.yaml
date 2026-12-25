@@ -20,6 +20,10 @@ model:
   # fewer training tokens. It also changes what the model writes. See docs/configuration.md.
   # renderer:
   #   enable_thinking: false
+  # To keep the reasoning and also train each conversation as one sequence, send the
+  # reasoning of the earlier turns back to the model. The requests then have more prompt
+  # tokens. See docs/configuration.md#reasoning-in-the-history.
+  # send_reasoning: true
 
 generations: 1
 max_sample_tokens: 6000000

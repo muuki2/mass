@@ -38,6 +38,7 @@ A run has one YAML file. `mass run CONFIG` reads it. An unknown setting is an er
 | `timeout` | none | The time in seconds to wait for one response. |
 | `params` | none | For a model of another platform: the request settings that CAMEL sends. Such a model gets only these settings, and not the sampling settings above. |
 | `send_seed` | false | For a model of another platform: also send the seed. Set it only if the platform has a `seed` setting. |
+| `send_reasoning` | false | Send the reasoning of the earlier turns of an agent back to the model. See [Reasoning in the history](#reasoning-in-the-history). |
 
 ### The renderer
 
@@ -76,6 +77,46 @@ python -c "from mass import resolve_renderer; print(resolve_renderer('Qwen/Qwen3
 - A renderer name, for example `renderer_name: qwen3_5_disable_thinking`, is from mass 0.1. It
   is an error now.
 - A renderer without reasoning needs fewer training tokens. See [Method](method.md#windows).
+
+### Reasoning in the history
+
+A model with reasoning writes its reasoning before each response. CAMEL removes the reasoning
+of a turn when it sends the history of an agent to the model. Thus an agent does not see its
+earlier reasoning, and no prompt continues the tokens that the model sampled in the turn
+before it.
+
+With `send_reasoning: true`, camel-tinker puts the reasoning back into each request:
+
+```yaml
+model:
+  model: Qwen/Qwen3.8-27B
+  send_reasoning: true
+```
+
+- **What the model gets.** The renderer decides which reasoning stays in the prompt. The
+  renderers of Qwen3 and Qwen3.5 keep the reasoning of the tool rounds that follow the last
+  user message. The renderers of Qwen3.8 and Qwen4 keep all reasoning. An agent of MASS has
+  one user message, then tool rounds. Thus each of these renderers keeps the reasoning of
+  each turn of an episode.
+- **Training.** The prompt of a turn then starts with the prompt and the sampled tokens of
+  the turn before it. Thus a conversation with reasoning trains as one sequence, and not as
+  one example for each turn. In the scripted offline run, training needs 36% of the tokens.
+  See [Method](method.md#windows).
+- **Sampling.** Each request has more prompt tokens, because it contains the reasoning of the
+  earlier turns. In the scripted run, the increase is 1%, but the script writes one short
+  sentence of reasoning in a turn. The reasoning of a model is much longer. The context
+  limit of an agent counts the reasoning, so CAMEL makes a summary earlier.
+- **A context summary.** After a summary, the conversation continues without the earlier
+  reasoning. The reasoning of the new turns is sent back again.
+- **The cycles.** A trained checkpoint keeps the setting. Thus each cycle samples and trains
+  in the same way.
+- The setting is for a Tinker model. For a model of another platform, it is an error.
+
+The setting changes the prompts that the model gets. It is a decision about your experiment,
+and not only about the cost. We tested it only offline: the tests do not show how a model
+behaves with its earlier reasoning in the prompt. Read the training plan
+(`mass run CONFIG --stop-after plan`) before you train: it gives the number of windows and
+the tokens that packing saves.
 
 ## `agent`
 

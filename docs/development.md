@@ -53,8 +53,9 @@ has the stand-ins:
   each of them.
 - **`FakeServiceClient`** and **`FakeTrainingClient`**: they record each training call. A test
   can set the validation loss of each pass, and thus decide which checkpoint is the best.
-- **`team_policy`**: a function that plays all roles. The orchestrator calls an engineer and a
-  reviewer. The engineer writes a solution and a metrics file. The reviewer reads and edits
+- **`team_policy`**: a function that plays all roles. With `workers_think=True`, each turn of
+  each agent starts with reasoning, as the turns of a model with reasoning do. The
+  orchestrator calls an engineer and a reviewer. The engineer writes a solution and a metrics file. The reviewer reads and edits
   the solution. The evaluator prefers the workspace with the higher score. The optimizer
   proposes workflows of a known quality.
 
