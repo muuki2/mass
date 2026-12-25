@@ -275,17 +275,23 @@ The price list and the changelog of Tinker gave these conditions on 2026-12-25:
 
 Thus you still need a Tinker account with a positive balance, and its key.
 
-The two configurations change four settings:
+The two configurations change these settings:
 
 | Setting | Value | Reason |
 | --- | --- | --- |
 | `model.model` | The model ID of the free tier | |
-| `agent.context_tokens` | 55,296 | The context of 65,536 tokens, minus `max_tokens`, minus 2,048 tokens for the tool definitions. |
-| `max_concurrency` | 4, and 2 in the pilot | The rate limit. |
+| `agent.context_tokens` | 47,104, and 55,296 in the pilot | The context of 65,536 tokens, minus `max_tokens`, minus 2,048 tokens for the tool definitions. |
+| `max_concurrency` | 18, and 2 in the pilot | The pilot did not get to the rate limit. With 18, the teacher collection runs the 6 runs of 3 tasks at the same time. |
+| `max_tokens` | 16,384, and 8,192 in the pilot | See [The pilot](#the-pilot). |
+| `max_sample_tokens` | 800 million | The numbers of the pilot. |
 | `agent.episode_timeout_s` | 3,600 | The rate limit makes the calls slower. |
 
 The training window of 49,152 tokens is in the context limit. The other settings are the
 settings of `configs/dabstep.yaml`.
+
+If the computer sleeps, the session of Tinker expires, and each model call after that fails.
+Nothing is lost: give the command again. On macOS, `caffeinate -is docker run ...` keeps the
+computer awake while it has power.
 
 What we know from offline tests:
 
@@ -374,9 +380,8 @@ The numbers for the experiment, from the pilot:
 
 95% of the sampling tokens are prompt tokens. With these numbers, the experiment needs
 approximately 630 million sampling tokens: 200 search episodes, 240 teacher episodes and 600
-measurement episodes. That is more than the `max_sample_tokens` of the configuration (400
-million). It needs approximately 22 hours with 4 episodes at the same time, if the rate limit
-permits that. The training of the pilot has 0.18 million tokens for each teacher run and each
+measurement episodes. Thus `configs/dabstep-inkling.yaml` has a `max_sample_tokens` of 800
+million. The experiment needs approximately 22 hours with 4 episodes at the same time. The training of the pilot has 0.18 million tokens for each teacher run and each
 epoch, and 0.2 million tokens for each validation run and each pass. Read the plan
 (`--stop-after plan`) before the training, and set `sft.eval_every` and
 `sft.max_train_tokens` then.

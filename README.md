@@ -41,7 +41,7 @@ flowchart LR
 
 - **This is an independent implementation.** It does not use the code of the authors, and it
   is not a product of Sakana AI, UC Berkeley, CAMEL-AI.org or Thinking Machines.
-- **The code is tested offline.** 285 tests run the full loop with a scripted model and a fake
+- **The code is tested offline.** 286 tests run the full loop with a scripted model and a fake
   Tinker service: workflow search, teacher collection, the tournament, the dataset, training,
   checkpoint selection, a second cycle, and the evaluation. They also test what happens when
   a model call fails, when a limit stops a run, and when a run continues. The tests use the

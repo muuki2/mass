@@ -33,6 +33,10 @@ This file records all important changes to this project. The format follows
 
 - `configs/dabstep.yaml` has a validation pass each 50 steps, and not each 20 steps. A
   validation pass costs training tokens.
+- The teacher collection runs more than one task at the same time, if `max_concurrency` has
+  room for the runs of more than one task (two times `collect.candidates` or more). Before,
+  it collected the tasks one after the other, and a larger `max_concurrency` did not make it
+  faster. The selected teachers do not change.
 - `configs/dabstep-inkling.yaml` has `max_tokens: 16384` and `agent.context_tokens: 47104`.
   In the pilot, 3 of the 10 episodes of the trained model stopped without an answer at the
   limit of 8,192 output tokens.

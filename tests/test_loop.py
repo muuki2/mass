@@ -183,6 +183,55 @@ def test_a_cycle_runs_with_the_model_id_of_a_free_tier(tmp_path) -> None:
     assert 3 * sum(train["windows_by_group"].values()) == train["examples"]
 
 
+def test_the_collection_runs_tasks_at_the_same_time_in_the_limit(tmp_path, monkeypatch) -> None:
+    import threading
+    import time
+
+    from mass import loop as loop_module
+
+    collect_teachers = loop_module.collect_teachers
+    lock = threading.Lock()
+    active, most, workers = [0], [0], set()
+
+    def tracked(task, workflow, directory, **settings):
+        with lock:
+            active[0] += 1
+            most[0] = max(most[0], active[0])
+            workers.add(settings["max_workers"])
+        try:
+            time.sleep(0.2)
+            return collect_teachers(task, workflow, directory, **settings)
+        finally:
+            with lock:
+                active[0] -= 1
+
+    monkeypatch.setattr(loop_module, "collect_teachers", tracked)
+
+    def tournaments(run):
+        folder = run.generation_dir(0) / "teachers"
+        result = {}
+        for task_id in ("fin", "rob"):
+            data = json.loads((folder / task_id / "tournament.json").read_text())
+            result[task_id] = (data["order"], data["train"], data["validation"])
+        return result
+
+    # Each task has 4 runs. A limit of 8 has room for the runs of the two tasks.
+    wide, _, _ = _run(tmp_path / "wide", generations=1, max_concurrency=8)
+    wide.run()
+    assert most[0] == 2 and workers == {4}
+
+    # A limit of 3 has no room for the runs of one task: one task, and 3 runs of it.
+    most[0] = 0
+    workers.clear()
+    narrow, _, _ = _run(tmp_path / "narrow", generations=1, max_concurrency=3)
+    narrow.run()
+    assert most[0] == 1 and workers == {3}
+
+    # The teachers do not change with the number of tasks at the same time.
+    assert tournaments(wide) == tournaments(narrow)
+    assert wide.budget.used == narrow.budget.used > 0
+
+
 def test_a_run_can_send_the_reasoning_back_to_the_model(tmp_path) -> None:
     model = {"model": "Qwen/Qwen3.8-27B"}
     plain, _, _ = _run(tmp_path / "plain", generations=1, model=model)

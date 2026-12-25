@@ -15,7 +15,7 @@ A run has one YAML file. `mass run CONFIG` reads it. An unknown setting is an er
 | `sft` | required | The fine-tuning settings. `max_train_tokens` is required. |
 | `generations` | 2 | The number of MASS cycles `R`. |
 | `max_sample_tokens` | none | A hard limit on the sampling of the run: prompt tokens plus sampled tokens. |
-| `max_concurrency` | 4 | The largest number of episodes or judgments at the same time. |
+| `max_concurrency` | 4 | The largest number of episodes or judgments at the same time. The search runs this number of tasks at the same time. The teacher collection runs the `collect.candidates` runs of a task at the same time, and it runs more than one task at the same time if this limit has room for their runs. |
 | `require_improvement` | true | Collect teachers only for tasks with a workflow that is better than the initial workflow. |
 | `warm_start` | false | Start the search of a cycle from the best workflows of the cycle before it. |
 | `continue_adapter` | true | Train the adapter of the last cycle further. If false, each cycle trains a new adapter on the base model with the teachers of all cycles. |

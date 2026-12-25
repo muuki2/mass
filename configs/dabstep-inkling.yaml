@@ -43,11 +43,13 @@ model:
   # renderer: {effort: 0.7}
 
 generations: 1              # One MASS round: L0 -> L1.
-max_sample_tokens: 400000000
+# The pilot gives approximately 600 million tokens for the experiment: 200 search episodes,
+# 240 teacher episodes and 600 measurement episodes.
+max_sample_tokens: 800000000
 # Tinker does not give the rate limit of the free tier. The Tinker client waits and sends a
 # request again if Tinker refuses it. Thus a higher number does not always go faster. The
-# pilot shows the rate.
-max_concurrency: 4
+# pilot shows the rate. The teacher collection runs the 6 runs of 3 tasks at the same time.
+max_concurrency: 18
 
 agent:
   allow_exec: false         # Turn on with --allow-exec, in the container.

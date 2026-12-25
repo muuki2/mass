@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -33,9 +34,10 @@ from .executor import MultiAgentExecutor
 from .files import write_json
 from .models import BackendFactory, CamelModel, ModelSpec, SamplingBudget, TinkerModel
 from .optimizer import WorkflowOptimizer
+from .parallel import parallel_map
 from .search import SearchResult, optimize_workflows
 from .sft import SFTResult, train_sft
-from .tasks import load_tasks, split_tasks
+from .tasks import Task, load_tasks, split_tasks
 from .workflow import Workflow
 
 __all__ = ["MassRun", "ModelFactory"]
@@ -205,7 +207,7 @@ class MassRun:
         config = self.config
         agent = self.model(self.model_specs[generation])
         evaluator = self.evaluator(generation, agent)
-        teachers: dict[str, TeacherSet] = {}
+        tasks: list[Task] = []
         for task in self.train_tasks:
             search = searches[task.task_id]
             # A warm start begins from a workflow that an earlier search optimized.
@@ -216,18 +218,34 @@ class MassRun:
                     task.task_id,
                 )
                 continue
-            teachers[task.task_id] = collect_teachers(
+            tasks.append(task)
+
+        # The runs of one task go at the same time. If the limit has room for the runs of
+        # more than one task, the tasks go at the same time too. The number of episodes
+        # at the same time is not more than the limit.
+        runs = min(config.collect.candidates, config.max_concurrency)
+        tasks_at_a_time = max(1, config.max_concurrency // config.collect.candidates)
+        save_lock = threading.Lock()
+
+        def collect(task: Task) -> TeacherSet:
+            teacher_set = collect_teachers(
                 task,
-                search.best_workflow,
+                searches[task.task_id].best_workflow,
                 self.generation_dir(generation) / "teachers" / task.task_id,
                 agent=agent,
                 evaluator=evaluator,
                 executor=self.executor,
                 config=config.collect,
-                max_workers=config.max_concurrency,
+                max_workers=runs,
             )
-            self.save_state()
-        return teachers
+            with save_lock:
+                self.save_state()
+            return teacher_set
+
+        collected = parallel_map(collect, tasks, tasks_at_a_time)
+        return {
+            task.task_id: teacher_set for task, teacher_set in zip(tasks, collected, strict=True)
+        }
 
     def dataset(
         self, generation: int, teachers: dict[str, TeacherSet]
