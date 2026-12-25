@@ -34,6 +34,7 @@ jobs:
           # CPU-only torch keeps the install small. The renderers and tinker-cookbook
           # need torch.
           pip install --index-url https://download.pytorch.org/whl/cpu torch
+          # pyproject.toml takes camel-tinker from its repository, so pip needs git.
           pip install -e ".[dev]"
           pip list | grep -iE "^(camel-ai|camel-tinker|tinker|tinker-cookbook|tml-renderers|openai|pydantic|torch|mcp) "
 

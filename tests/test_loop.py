@@ -164,6 +164,31 @@ def test_a_cycle_runs_with_the_format_of_each_model(tmp_path, base_model) -> Non
     assert report["behavior"]["L0"]["delegation"] == 0 < report["behavior"]["L1"]["delegation"]
 
 
+def test_a_run_can_send_the_reasoning_back_to_the_model(tmp_path) -> None:
+    model = {"model": "Qwen/Qwen3.8-27B"}
+    plain, _, _ = _run(tmp_path / "plain", generations=1, model=model)
+    plain.run()
+    sent, models, _ = _run(
+        tmp_path / "sent", generations=1, model={**model, "send_reasoning": True}
+    )
+    specs = sent.run()
+    # The trained model keeps the setting, so the next cycle samples in the same way.
+    assert specs[0].send_reasoning and specs[1].send_reasoning
+    assert any("I follow the plan." in p for p in models.clients["Qwen/Qwen3.8-27B"].prompts)
+
+    def train_plan(run):
+        return json.loads((run.generation_dir(0) / "sft" / "result.json").read_text())["plan"]
+
+    before, after = train_plan(plain)["train"], train_plan(sent)["train"]
+    assert before["examples"] == after["examples"]
+    # The turns of the orchestrator have reasoning. They are one window for each episode now.
+    assert (
+        before["windows_by_group"]["orchestrator"] == 3 * after["windows_by_group"]["orchestrator"]
+    )
+    assert after["tokens"] < before["tokens"]
+    assert after["exact_examples"] + after["rewritten_prompt_examples"] == after["examples"]
+
+
 def test_a_complete_run_does_not_sample_or_train_again(tmp_path) -> None:
     run, _, _ = _run(tmp_path)
     run.run()
@@ -438,6 +463,14 @@ def test_the_configuration_loads_each_section(tmp_path) -> None:
         ({"model": {"model": "new/model"}}, "has no default renderer"),
         ({"model": {"model": "new/model", "renderer": {"renderer": "Qwen35"}}}, "complete"),
         ({"optimizer_model": {"model": "new/model"}}, "has no default renderer"),
+        (
+            {
+                "external": {
+                    "judges": [{"model": "j", "platform": "openai", "send_reasoning": True}]
+                }
+            },
+            "send_reasoning is for a Tinker model",
+        ),
     ],
 )
 def test_the_configuration_refuses_wrong_settings(tmp_path, overrides, message) -> None:

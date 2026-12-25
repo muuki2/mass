@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mass-rsi"
-version = "0.2.0"
+version = "0.3.0"
 description = "Multi-Agent Self-Supervision (MASS): recursive self-improvement of a model with CAMEL agents on Tinker."
 readme = "README.md"
 # tinker, tinker-cookbook and camel-tinker require Python 3.11 or newer.
@@ -34,8 +34,13 @@ classifiers = [
 ]
 dependencies = [
     # The bridge between CAMEL agents and Tinker: backends, recorder, dataset, rendering.
-    # Version 0.3.0 uses the renderers of tml-renderers, which tinker-cookbook 0.10 needs.
-    "camel-tinker>=0.3.0",
+    # model.send_reasoning needs the send_reasoning option of camel-tinker, which is for
+    # its version 0.4.0. PyPI does not have that version yet. Thus the requirement names
+    # the commit of the pull request that adds the option
+    # (https://github.com/muuki2/camel-tinker/pull/4). When PyPI has the version, change
+    # the line to "camel-tinker>=0.4.0", and remove allow-direct-references below and git
+    # from the Dockerfile.
+    "camel-tinker @ git+https://github.com/muuki2/camel-tinker@629f91581105e0719d8ccd2218018c864b555ac2",
     # Imported directly. camel-tinker installs them too.
     "camel-ai>=0.2.90",
     "tinker>=0.43",
@@ -64,6 +69,10 @@ dev = [
     "mypy>=2.5",
     "types-PyYAML",
 ]
+
+[tool.hatch.metadata]
+# For the camel-tinker requirement, which names a commit of its repository.
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mass"]

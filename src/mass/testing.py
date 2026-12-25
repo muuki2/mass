@@ -492,30 +492,35 @@ def optimizer_policy(prompt: str) -> str:
     return json.dumps(proposal(quality, version)) + END
 
 
-def worker_policy(prompt: str) -> str:
+def worker_policy(prompt: str, *, think: bool = False) -> str:
     """Do an assignment with file tools and then give a report.
 
     An engineer writes a solution and a metrics file with the score of its
-    assignment. A reviewer reads the solution and edits it.
+    assignment. A reviewer reads the solution and edits it. With ``think``,
+    each turn starts with reasoning, as the turns of the orchestrator do.
     """
     assignment = first_user_message(prompt)
     step = tool_results(prompt)
+    thinking = f"<think>\nThis is step {step + 1} of my assignment.\n</think>\n\n" if think else ""
     if "REVIEW" in assignment:
         if step == 0:
-            return tool_call("read_file", path="src/solution.py", start_line=1, max_lines=400)
+            call = tool_call("read_file", path="src/solution.py", start_line=1, max_lines=400)
+            return thinking + call
         if step == 1:
-            return tool_call(
+            return thinking + tool_call(
                 "edit_file", path="src/solution.py", old_text="QUALITY", new_text="CHECKED_QUALITY"
             )
-        return f"Report: status PASS. I read and edited src/solution.py.{END}"
+        return f"{thinking}Report: status PASS. I read and edited src/solution.py.{END}"
     match = re.search(r"score=(-?\d+)", assignment)
     score = int(match.group(1)) if match else 0
     if step == 0:
-        return tool_call("write_file", path="src/solution.py", content=f"QUALITY = {score}\n")
+        content = f"QUALITY = {score}\n"
+        return thinking + tool_call("write_file", path="src/solution.py", content=content)
     if step == 1:
         content = json.dumps({"score": score})
-        return tool_call("write_file", path="results/metrics.json", content=content)
-    return f"Report: wrote src/solution.py and results/metrics.json. Score {score}.{END}"
+        return thinking + tool_call("write_file", path="results/metrics.json", content=content)
+    report = f"Report: wrote src/solution.py and results/metrics.json. Score {score}."
+    return f"{thinking}{report}{END}"
 
 
 def orchestrator_policy(
@@ -558,13 +563,16 @@ def orchestrator_policy(
     return f"{thinking}Done. The engineer wrote the solution and the reviewer checked it.{END}"
 
 
-def team_policy(*, bonus: int = 0, delegate: bool = True) -> Policy:
+def team_policy(*, bonus: int = 0, delegate: bool = True, workers_think: bool = False) -> Policy:
     """Return a policy that plays each role of a MASS run.
 
     Args:
         bonus: A number that the orchestrator adds to the score of each
             workspace. Use it for a model that is better.
         delegate: The orchestrator calls sub-agents.
+        workers_think: Each turn of a worker starts with reasoning. The turns
+            of the orchestrator always do. Use it to play a model that writes
+            reasoning in each turn.
     """
 
     def policy(prompt: str, params: tinker.SamplingParams) -> str:
@@ -573,7 +581,7 @@ def team_policy(*, bonus: int = 0, delegate: bool = True) -> Policy:
         if OPTIMIZER_SYSTEM[:60] in prompt:
             return optimizer_policy(prompt)
         if WORKER_SYSTEM[:60] in prompt:
-            return worker_policy(prompt)
+            return worker_policy(prompt, think=workers_think)
         return orchestrator_policy(prompt, params.seed, bonus=bonus, delegate=delegate)
 
     return policy

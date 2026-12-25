@@ -134,7 +134,14 @@ class MassConfig:
         self.sft_config("validate")
         specs = (self.model, self.evaluator_model, self.optimizer_model, *self.external.judges)
         for spec in specs:
-            if spec is None or spec.platform != "tinker":
+            if spec is None:
+                continue
+            if spec.platform != "tinker":
+                if spec.send_reasoning:
+                    raise ValueError(
+                        f"send_reasoning is for a Tinker model, not for {spec.platform}:"
+                        f"{spec.model}"
+                    )
                 continue
             # Tinker gives the base model of a checkpoint that does not name it.
             base_model = spec.base_model or (

@@ -15,12 +15,13 @@ from mass.dataset import (
     strip_workflow_transform,
 )
 from mass.executor import AgentConfig, MultiAgentExecutor
-from mass.models import resolve_renderer
+from mass.models import ModelSpec, TinkerModel, resolve_renderer
 from mass.prompts import TEACHER_DIRECTIVE
 from mass.tasks import Task
 from mass.testing import (
     BASE_MODEL,
     MODELS,
+    PolicySamplingClient,
     decode,
     fake_model,
     proposal,
@@ -206,6 +207,81 @@ def test_a_renderer_without_reasoning_packs_each_conversation_into_one_window(
         episode_conversations(episode), default.renderer, base_model=base_model
     )
     assert stats.windows_by_group[GROUP_ORCHESTRATOR] == 3
+
+
+def _thinking_episode(tmp_path, base_model, *, send_reasoning, config=None, policy=None):
+    """An episode of a model that writes reasoning in each turn of each agent."""
+    spec = ModelSpec(model=base_model, send_reasoning=send_reasoning, max_tokens=4096)
+    client = PolicySamplingClient(policy or team_policy(workers_think=True), base_model)
+    model = TinkerModel(spec, sampling_client=client)
+    workflow = parse_workflow(json.dumps(proposal(2, 1)))
+    episode = MultiAgentExecutor(config).run(
+        TASK, model, tmp_path, workflow=workflow, directive=TEACHER_DIRECTIVE, seed=1
+    )
+    assert episode.status == "completed"
+    return episode, model, client
+
+
+@pytest.mark.parametrize("base_model", MODELS)
+def test_a_conversation_with_reasoning_is_one_window_if_the_reasoning_is_sent_back(
+    tmp_path, base_model
+) -> None:
+    # CAMEL removes the reasoning from the history. Thus no turn continues the turn before it.
+    episode, model, plain_client = _thinking_episode(
+        tmp_path / "plain", base_model, send_reasoning=False
+    )
+    plain, plain_stats = render_windows(
+        episode_conversations(episode), model.renderer, base_model=base_model
+    )
+    assert len(plain) == 9 and plain_stats.packing_ratio == 1.0
+
+    # With send_reasoning, the model gets its reasoning back. Then the prompt of a turn
+    # starts with the prompt and the sampled tokens of the turn before it.
+    episode, model, client = _thinking_episode(tmp_path / "sent", base_model, send_reasoning=True)
+    assert episode.worker_calls == 2
+    assert any("This is step 1 of my assignment." in prompt for prompt in client.prompts)
+    assert not any("This is step 1 of my assignment." in p for p in plain_client.prompts)
+    conversations = episode_conversations(episode)
+    windows, stats = render_windows(conversations, model.renderer, base_model=base_model)
+    assert stats.skipped_conversations == 0
+    # The workers train on the prompts of the records. The orchestrator prompt was rewritten.
+    assert (stats.examples, stats.exact_examples, stats.rewritten_prompt_examples) == (9, 6, 3)
+    assert stats.windows_by_group == {GROUP_ORCHESTRATOR: 1, GROUP_WORKER: 2}
+    assert stats.packing_ratio > 2.5
+    assert stats.supervised_tokens == plain_stats.supervised_tokens
+    for window in windows:
+        text = decode(window.tokens.tolist(), base_model)
+        supervised = decode(window.tokens[window.weights > 0].tolist(), base_model)
+        # A window has the three turns of its conversation, each with its reasoning.
+        assert supervised.count("<|im_end|>") == 3 and supervised.count("</think>") == 3
+        assert "Create an agent team" not in text
+    # The model sees more prompt tokens: the reasoning of the earlier turns.
+    assert sum(len(p) for p in client.prompts) > sum(len(p) for p in plain_client.prompts)
+
+
+@pytest.mark.parametrize("base_model", ["Qwen/Qwen3-8B", "Qwen/Qwen3.8-27B"])
+def test_the_context_limit_counts_the_reasoning_that_is_sent_back(tmp_path, base_model) -> None:
+    team = team_policy(workers_think=True)
+
+    def policy(prompt, params):
+        if "summarizes conversations" in prompt:
+            return "The engineer wrote the solution." + "<|im_end|>"
+        return team(prompt, params)
+
+    config = AgentConfig(context_tokens=3000, summarize_threshold=50)
+    episode, model, _ = _thinking_episode(
+        tmp_path, base_model, send_reasoning=True, config=config, policy=policy
+    )
+    # CAMEL made a summary, and the conversations after it are training data too.
+    assert list((episode.directory / "context" / "orchestrator").glob("*.md"))
+    conversations = episode_conversations(episode)
+    _, stats = render_windows(conversations, model.renderer, base_model=base_model)
+    assert stats.skipped_conversations == 0 and stats.conversations == len(conversations)
+    # Each worker turn is the prompt that the model got, with the reasoning in it.
+    workers = [c for c in conversations if c.agent_id.startswith("worker-")]
+    _, worker_stats = render_windows(workers, model.renderer, base_model=base_model)
+    assert workers and worker_stats.exact_examples == worker_stats.examples
+    assert worker_stats.windows == len(workers)
 
 
 def test_windows_carry_loss_only_on_sampled_assistant_tokens(episode) -> None:

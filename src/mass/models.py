@@ -265,6 +265,14 @@ class ModelSpec:
         send_seed: Send the sampling seed to a model of another platform. Set
             it only for a platform that has a ``seed`` setting. Without it, the
             seeds of a judge give repeated samples that are not fixed.
+        send_reasoning: Send the reasoning of the earlier turns of an agent back
+            to the model. CAMEL removes the reasoning from the history of an
+            agent. With ``True``, camel-tinker puts it back, and the renderer
+            decides which reasoning stays in the prompt. Then the prompt of a
+            turn continues the tokens that the model sampled in the turn before
+            it, and a conversation with reasoning trains as one sequence (see
+            :mod:`mass.dataset`). The prompts of the sampling are longer. It
+            applies to a Tinker model only.
     """
 
     model: str
@@ -279,6 +287,7 @@ class ModelSpec:
     timeout: float | None = None
     params: Mapping[str, Any] = field(default_factory=dict)
     send_seed: bool = False
+    send_reasoning: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return a dict that you can write as JSON."""
@@ -465,6 +474,7 @@ class TinkerModel:
             self.spec.model,
             base_model=self._base_model,
             renderer=self._renderer,
+            send_reasoning=self.spec.send_reasoning,
             sampling_client=self.sampling_client,
             model_config_dict=config,
             recorder=recorder,

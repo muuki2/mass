@@ -7,11 +7,16 @@ script with a higher score.
 
     python examples/offline_demo.py
     python examples/offline_demo.py --out runs/demo --generations 2
-    python examples/offline_demo.py --model Qwen/Qwen3.8-27B
+    python examples/offline_demo.py --model Qwen/Qwen3.8-27B --send-reasoning
 
 If the folder of ``--out`` has a run, the demo continues that run. ``--model``
 selects the model that the script plays. The demo then uses the real renderer
 and the real tokenizer of that model, which need no download.
+
+The script writes reasoning in each turn, as a model with reasoning does. With
+``--send-reasoning``, the model gets its earlier reasoning back in each request
+(``model.send_reasoning``). Compare the training plan of the two runs: with the
+option, each conversation trains as one sequence.
 
 The demo does these steps:
 
@@ -47,8 +52,8 @@ TASKS = [
 def scripted_model(spec: ModelSpec, budget: SamplingBudget) -> TinkerModel:
     """Make a model that samples from a script. A checkpoint gets the better script."""
     trained = spec.model.startswith("tinker://")
-    team = team_policy(bonus=5 if trained else 0)
-    alone = team_policy(delegate=False)
+    team = team_policy(bonus=5 if trained else 0, workers_think=True)
+    alone = team_policy(delegate=False, workers_think=True)
 
     def policy(prompt: str, params: tinker.SamplingParams) -> str:
         # The base model delegates only if the directive tells it to. The trained model
@@ -70,6 +75,11 @@ def main() -> None:
     parser.add_argument(
         "--model", choices=MODELS, default=BASE_MODEL, help="The model that the script plays."
     )
+    parser.add_argument(
+        "--send-reasoning",
+        action="store_true",
+        help="Send the reasoning of the earlier turns back to the model.",
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.ERROR)
 
@@ -80,7 +90,7 @@ def main() -> None:
     config = {
         "run_dir": str(out / "run"),
         "tasks": str(out / "tasks.yaml"),
-        "model": {"model": args.model},
+        "model": {"model": args.model, "send_reasoning": args.send_reasoning},
         "generations": args.generations,
         "max_concurrency": 4,
         "search": {"iterations": 3},

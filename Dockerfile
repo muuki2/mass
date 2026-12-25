@@ -32,11 +32,12 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 
 WORKDIR /app
 
-# psutil is a dependency of camel-ai. For Linux on ARM (for example, Docker on a
-# Mac with Apple silicon), the installation builds psutil from source. This
-# needs a C compiler.
+# gcc: psutil is a dependency of camel-ai. For Linux on ARM (for example, Docker
+# on a Mac with Apple silicon), the installation builds psutil from source.
+# git: pyproject.toml takes camel-tinker from its repository, until PyPI has
+# version 0.4.0.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && apt-get install -y --no-install-recommends gcc libc6-dev git \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir uv
 
