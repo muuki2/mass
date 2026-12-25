@@ -283,7 +283,7 @@ The two configurations change these settings:
 | `agent.context_tokens` | 47,104, and 55,296 in the pilot | The context of 65,536 tokens, minus `max_tokens`, minus 2,048 tokens for the tool definitions. |
 | `max_concurrency` | 8, and 2 in the pilot | The rate limit. With 8, a run samples approximately 28 million tokens in one hour. With 18, each request was 4 times slower than with 2, and the run was not faster than with 8. |
 | `max_tokens` | 16,384, and 8,192 in the pilot | See [The pilot](#the-pilot). |
-| `max_sample_tokens` | 800 million | The numbers of the pilot. |
+| `max_sample_tokens` | 1,200 million | A team episode of the experiment has approximately 1.5 million tokens, with `max_tokens: 16384`. The pilot gave 0.9 million, with 8,192. |
 | `agent.episode_timeout_s` | 3,600 | The rate limit makes the calls slower. |
 
 The training window of 49,152 tokens is in the context limit. The other settings are the
@@ -380,8 +380,9 @@ The numbers for the experiment, from the pilot:
 
 95% of the sampling tokens are prompt tokens. With these numbers, the experiment needs
 approximately 630 million sampling tokens: 200 search episodes, 240 teacher episodes and 600
-measurement episodes. Thus `configs/dabstep-inkling.yaml` has a `max_sample_tokens` of 800
-million. The free tier sampled approximately 28 million tokens in one hour with 8 episodes at
+measurement episodes. With `max_tokens: 16384`, the team episodes of the experiment are
+larger: approximately 1.5 million tokens. Thus `configs/dabstep-inkling.yaml` has a
+`max_sample_tokens` of 1,200 million. The free tier sampled approximately 28 million tokens in one hour with 8 episodes at
 the same time, and more episodes at the same time did not make it faster. Thus the
 experiment needs approximately 22 hours. The training of the pilot has 0.18 million tokens for each teacher run and each
 epoch, and 0.2 million tokens for each validation run and each pass. Read the plan
