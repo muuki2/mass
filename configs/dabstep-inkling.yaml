@@ -50,8 +50,9 @@ max_sample_tokens: 1200000000
 # Tinker does not give the rate limit of the free tier. The Tinker client waits and sends a
 # request again if Tinker refuses it. Thus a higher number does not always go faster. The
 # pilot shows the rate. With 18, each request was 4 times slower than with 2, and the run was
-# not faster than with 8: the free tier limits the tokens for each minute.
-max_concurrency: 8
+# not faster than with 8: the free tier limits the tokens for each minute. With 12, the
+# teacher collection runs the 6 runs of 2 tasks at the same time.
+max_concurrency: 12
 
 agent:
   allow_exec: false         # Turn on with --allow-exec, in the container.
