@@ -83,12 +83,14 @@ evaluator:
 sft:
   # The plan (--stop-after plan) gives the exact number of tokens before the training. The
   # default window of 49,152 tokens is in the limit of 65,536 tokens of the free tier.
-  max_train_tokens: 60000000
+  # The plan of the experiment: 682 steps with 51 million tokens for two epochs, and 6
+  # validation passes with 9.2 million tokens each: 106 million tokens.
+  max_train_tokens: 110000000
   epochs: 2.0
-  # Each validation pass saves the weights for sampling and the training state. The free
-  # storage of Tinker has a limit of 100 checkpoints or 100 GB for each organization. The
-  # plan gives the number of passes.
-  eval_every: 50
+  # A validation pass each 150 steps, as in the paper. Each pass saves the weights for
+  # sampling and the training state. The free storage of Tinker has a limit of 100
+  # checkpoints or 100 GB for each organization.
+  eval_every: 150
   checkpoint_ttl_seconds: 2592000   # The checkpoints expire after 30 days.
 
 external:
