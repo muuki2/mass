@@ -134,6 +134,7 @@ the tokens that packing saves.
 | `summarize_threshold` | 80 | The percentage of the context limit at which CAMEL replaces the history with a summary. |
 | `isolate_home` | true | Give commands a `HOME` in the workspace. |
 | `error_retries` | 1 | The number of new executions of an episode in which a model call failed. |
+| `stalled_call_s` | 1200 | If an episode gets to its time limit and one of its model calls took this number of seconds or more, the episode has the status `error` and not `timeout`, and the next start executes it again. The service or the network stopped the call, not the model. `null` turns this off. |
 | `data_dirs` | none | Folders with the data of the tasks, which are not in the workspaces. The `read_file` tool also reads their files, by an absolute path. No file tool writes to them. |
 
 When an agent gets near its context limit, CAMEL makes a summary of the history with one more
@@ -294,10 +295,16 @@ Give the same command again. The run reads the files and continues:
 - A cycle that has a trained model in `state.json` does not run again.
 
 A failed model call is not a result. If a call fails, the episode is executed again
-(`agent.error_retries`). If it fails again in the workflow search, the run stops with the
-error, and the next start continues at that iteration. A judge or an optimizer that cannot be
-reached stops the run too. Thus a service problem does not become a lost comparison or a
-workflow that was not tried.
+(`agent.error_retries`). If it fails again in the workflow search or in the teacher
+collection, the run stops with the error, and the next start continues at that iteration or
+executes the runs that failed. A judge or an optimizer that cannot be reached stops the run
+too. An episode that gets to its time limit because a model call waited for the service
+(`agent.stalled_call_s`) is a failed episode also. Thus a service problem does not become a
+lost comparison, a workflow that was not tried, a run that is not a teacher, or a wrong
+answer in a measurement.
+
+If the computer sleeps or has no network for some minutes, the session of Tinker expires,
+and each model call after that fails. The run then stops. Give the command again.
 
 Two processes can use one run folder, for example `mass evaluate` during `mass run`. Each
 process adds only its own sampled tokens to `state.json`, and only the process that trains a

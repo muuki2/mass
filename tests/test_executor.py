@@ -246,6 +246,35 @@ def test_the_episode_time_limit_stops_the_agents(tmp_path) -> None:
     assert episode.usage["orchestrator"]["requests"] < 10
 
 
+def test_a_time_limit_with_a_stalled_model_call_is_a_failed_episode(tmp_path) -> None:
+    import time
+
+    state = {"stall": True}
+
+    def policy(prompt, params):
+        step = tool_results(prompt)
+        if state["stall"] and step == 1:
+            time.sleep(0.7)  # The service or the network stops this call.
+        if step < 2:
+            return tool_call("write_file", path=f"f{step}.txt", content="x")
+        return f"Done.{END}"
+
+    config = AgentConfig(episode_timeout_s=0.5, stalled_call_s=0.6, error_retries=0)
+    executor = MultiAgentExecutor(config)
+    stalled = executor.run(TASK, fake_model(policy), tmp_path / "ep")
+    # The model did not use the time. The episode is not a result, and it runs again.
+    assert stalled.status == "error" and "one model call took" in stalled.error
+    assert Episode.load_if_final(tmp_path / "ep") is None
+    state["stall"] = False
+    assert executor.run(TASK, fake_model(policy), tmp_path / "ep").status == "completed"
+
+    # Without the setting, the same episode is an episode at its time limit.
+    state["stall"] = True
+    plain = AgentConfig(episode_timeout_s=0.5, stalled_call_s=None, error_retries=0)
+    episode = MultiAgentExecutor(plain).run(TASK, fake_model(policy), tmp_path / "plain")
+    assert episode.status == "timeout"
+
+
 # Reuse of saved episodes, and failed model calls ------------------------------
 
 

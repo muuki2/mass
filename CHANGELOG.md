@@ -25,6 +25,14 @@ This file records all important changes to this project. The format follows
 
 ### Fixed
 
+- An episode that got to its time limit because a model call waited for the service or the
+  network had the status `timeout`. That is a result of the model: a wrong answer in a
+  measurement, and a run that is not a teacher. Such an episode now has the status `error`,
+  and the next start executes it again. `agent.stalled_call_s` (1200 seconds) is the time of
+  one model call from which the episode counts as stopped by the service.
+- The teacher collection continued after a model call failed. With a Tinker session that
+  expired, it saved a tournament without runs for each task that followed. It now stops, as
+  the workflow search does, and the next start executes the runs that failed.
 - `mass benchmark` counted an episode in which a model call failed as a wrong answer. Such an
   episode now has no score. The report gives the number of these episodes and says that the
   measurement is not complete, and the same command executes them again.

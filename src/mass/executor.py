@@ -83,6 +83,10 @@ class AgentConfig:
         isolate_home: Give commands a ``HOME`` in the workspace.
         error_retries: The number of new executions of an episode in which a
             model call failed.
+        stalled_call_s: If an episode gets to its time limit and one of its
+            model calls took this number of seconds or more, the episode has
+            the status ``"error"`` and not ``"timeout"``: the service or the
+            network stopped the call, not the model. ``None`` turns this off.
         data_dirs: Folders with the data of the tasks, which are not in the
             workspaces. The ``read_file`` tool also reads a file of these
             folders, by its absolute path. No file tool writes to them. A
@@ -102,6 +106,7 @@ class AgentConfig:
     summarize_threshold: int | None = 80
     isolate_home: bool = True
     error_retries: int = 1
+    stalled_call_s: float | None = 1200.0
     data_dirs: tuple[str, ...] = ()
 
 
@@ -217,6 +222,13 @@ def _usage(trajectory: Path) -> tuple[dict[str, dict[str, int]], str | None]:
         if is_orchestrator and record.get("error") is None:
             last_finish = record.get("finish_reason")
     return groups, last_finish
+
+
+def _longest_call(trajectory: Path) -> float:
+    """Return the time of the longest model call of a trajectory, in seconds."""
+    if not trajectory.is_file():
+        return 0.0
+    return max((float(r.get("latency_s") or 0.0) for r in load_records(trajectory)), default=0.0)
 
 
 class MultiAgentExecutor:
@@ -470,7 +482,17 @@ class MultiAgentExecutor:
             cause = failure if failure is not None else worker_failures[0]
             episode.status, episode.error = "error", f"{type(cause).__name__}: {cause}"
         elif timed_out.is_set():
-            episode.status = "timeout"
+            longest = _longest_call(episode.trajectory)
+            if config.stalled_call_s is not None and longest >= config.stalled_call_s:
+                # A request that waits for the service or the network is not work of the
+                # model. The episode is not a result, and the next start executes it again.
+                episode.status = "error"
+                episode.error = (
+                    f"the episode got to its time limit, and one model call took {longest:.0f} "
+                    "seconds: the service or the network stopped the call"
+                )
+            else:
+                episode.status = "timeout"
         elif guard.tripped:
             episode.status = "loop_halt"
         else:

@@ -374,11 +374,19 @@ def test_runs_that_failed_are_executed_again_by_the_next_collection(tmp_path) ->
         return team(prompt, params)
 
     model = fake_model(policy)
-    first = _collect(tmp_path, model, candidates=4, selected=4)
-    assert [episode.status for episode in first.episodes] == ["completed", "error"] * 2
-    assert first.eligible == [0, 2]
+    # A failed model call is not a result of the workflow. The collection stops, and it
+    # saves no tournament with fewer runs.
+    with pytest.raises(RuntimeError, match="2 of 4 teacher runs failed"):
+        _collect(tmp_path, model, candidates=4, selected=4)
+    assert TeacherSet.load(tmp_path / "teachers") is None
 
     state["down"] = False
+    calls = model.sampling_client.calls
     second = _collect(tmp_path, model, candidates=4, selected=4)
     assert [episode.status for episode in second.episodes] == ["completed"] * 4
     assert second.eligible == [0, 1, 2, 3]
+    assert TeacherSet.load(tmp_path / "teachers") is not None
+    # The two complete runs were not executed again: only two runs and the judgments.
+    again = fake_model(team_policy())
+    _collect(tmp_path / "all", again, candidates=4, selected=4)
+    assert 0 < model.sampling_client.calls - calls < again.sampling_client.calls

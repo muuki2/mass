@@ -200,6 +200,10 @@ def collect_teachers(
 
     Returns:
         The runs, the Bradley-Terry scores, and the selection.
+
+    Raises:
+        RuntimeError: If a model call of a run failed. The function saves no
+            collection then. The next call executes only the runs that failed.
     """
     config = config or CollectConfig()
     folder = Path(directory)
@@ -233,6 +237,14 @@ def collect_teachers(
         )
 
     episodes = parallel_map(run, list(range(config.candidates)), max_workers)
+    failed = [episode for episode in episodes if episode.status == "error"]
+    if failed:
+        # A failed model call is not a result of the workflow. The collection is not
+        # saved, so the next start executes these runs again.
+        raise RuntimeError(
+            f"task {task.task_id}: {len(failed)} of {config.candidates} teacher runs failed "
+            f"({failed[0].error}). Start the run again to continue the collection."
+        )
     teachers = TeacherSet(
         task_id=task.task_id, directory=folder, episodes=episodes, signature=signature
     )
