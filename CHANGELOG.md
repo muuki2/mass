@@ -12,6 +12,12 @@ This file records all important changes to this project. The format follows
   experiment with the free tier of Inkling 2 Mini on Tinker
   (`thinkingmachines/Inkling-2-Mini:peft:65536:free`). `docs/dabstep.md` has the conditions of
   the free tier and what we do not know about it.
+- The DABstep experiment ran on Tinker from 2026-12-25 to 2026-12-28, with the free tier of
+  Inkling 2 Mini: one MASS round on 40 training tasks, and 600 episodes of the base model and
+  of the trained model on 100 held-out tasks. `docs/dabstep.md` has the results that do not
+  need the answers of the benchmark. The trained model calls sub-agents in 56% of the episodes
+  (the base model: none), it wrote 180 answers (the base model: 202), and it uses 2.1 times
+  the output tokens. The accuracy is not known: the leaderboard did not score the answers yet.
 - The pilot of the DABstep experiment ran on Tinker on 2026-12-25, with the free tier of
   Inkling 2 Mini. This is the first run of the code on the service. Each step ran: the
   measurement of the base model, the workflow search, the teacher collection, the training

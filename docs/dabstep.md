@@ -4,10 +4,12 @@ This page describes an experiment that tests MASS on a benchmark that the paper 
 [DABstep](https://arxiv.org/abs/2506.23719) (Data Agent Benchmark for Multi-step Reasoning,
 Egg et al., 2025), a benchmark of payments-analytics questions from Adyen.
 
-> **Status: the pilot ran on Tinker on 2026-12-25, with the free tier of Inkling 2 Mini. The
-> experiment did not finish.** See [The pilot](#the-pilot). The pilot shows that each step
-> operates on Tinker. It does not show a difference between the models. This page has no
-> results of the experiment.
+> **Status: the experiment ran on Tinker from 2026-12-25 to 2026-12-28, with the free tier of
+> Inkling 2 Mini. The accuracy is not known yet.** The answers of the held-out tasks are not
+> public, and the files of answers did not go to the leaderboard yet. See
+> [The experiment](#the-experiment) for what the run shows without the answers: the trained
+> model delegates to sub-agents, it does not write more answers, and it uses two times the
+> output tokens.
 
 ## The question
 
@@ -389,6 +391,96 @@ epoch, and 0.2 million tokens for each validation run and each pass. Read the pl
 (`--stop-after plan`) before the training, and set `sft.eval_every` and
 `sft.max_train_tokens` then.
 
+## The experiment
+
+The experiment ran from 2026-12-25 to 2026-12-28 with
+[`configs/dabstep-inkling.yaml`](../configs/dabstep-inkling.yaml), in the container.
+
+**The accuracy is not known yet.** The answers of the held-out tasks are not public. This
+section gives what the run shows without them. The accuracy comes from the scores that the
+leaderboard gives for the six files of answers (see
+[Score the held-out tasks](#score-the-held-out-tasks)).
+
+| Step | Result |
+| --- | --- |
+| `L0` alone on the 100 held-out tasks, 3 trials | 300 episodes |
+| Workflow search on the 40 training tasks, 4 proposals for each task | 200 team episodes, 268 million sampling tokens. 31 tasks got a workflow that is better than the initial workflow. |
+| Teacher collection for these 31 tasks, 6 runs for each task | 186 team episodes, 326 million sampling tokens. 150 runs are eligible. The tournaments selected 88 runs for the training and 30 runs for the validation. |
+| Training | 946 conversations with 9,199 turns in 1,022 windows. 682 steps, 106 million training tokens. |
+| `L1` alone on the same tasks, with the same seeds | 300 episodes |
+
+The validation loss is 0.1761 before the training, 0.1726 at step 150, and 0.1804, 0.1792,
+0.1738 and 0.1745 at the steps 300, 450, 600 and 682. `L1` is the checkpoint of step 150.
+
+### How the episodes ended
+
+No model call failed in the 600 episodes of the measurement, and no episode got to its time
+limit.
+
+| Tasks | Model | Episodes | With an answer | Stopped at the output limit | Stopped at the turn limit | Stopped by the loop guard |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Easy (30) | `L0` | 90 | 87 | 3 | 0 | 0 |
+| Easy (30) | `L1` | 90 | 83 | 7 | 0 | 0 |
+| Hard, families of the training (30) | `L0` | 90 | 51 | 29 | 10 | 0 |
+| Hard, families of the training (30) | `L1` | 90 | 29 | 51 | 6 | 4 |
+| Hard, other families (40) | `L0` | 120 | 64 | 34 | 23 | 0 |
+| Hard, other families (40) | `L1` | 120 | 68 | 51 | 4 | 1 |
+| All (100) | `L0` | 300 | 202 | 66 | 33 | 0 |
+| All (100) | `L1` | 300 | 180 | 109 | 10 | 5 |
+
+An episode stops at the output limit when one turn of its orchestrator has 16,384 tokens. In
+almost all of these turns, the reasoning of the model repeats the same sentences.
+
+### How the models worked
+
+| Tasks | Model | Episodes with a sub-agent | Sub-agent calls for each episode | Output tokens for each episode | Prompt tokens for each episode |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Easy | `L0` | 0 of 90 | 0 | 4,060 | 95,643 |
+| Easy | `L1` | 74 of 90 | 3.8 | 29,919 | 548,089 |
+| Hard, families of the training | `L0` | 0 of 90 | 0 | 24,324 | 392,829 |
+| Hard, families of the training | `L1` | 31 of 90 | 1.6 | 42,944 | 638,320 |
+| Hard, other families | `L0` | 0 of 120 | 0 | 25,233 | 431,921 |
+| Hard, other families | `L1` | 64 of 120 | 2.3 | 41,711 | 719,615 |
+| All | `L0` | 0 of 300 | 0 | 18,609 | 319,310 |
+| All | `L1` | 169 of 300 | 2.5 | 38,543 | 643,769 |
+
+What these numbers show:
+
+- **The trained model delegates.** With the bare task prompt, `L0` did not call a sub-agent
+  in one episode. `L1` called sub-agents in 56% of the episodes. This is the change of
+  behavior that the paper reports: the model does without a workflow what the workflows of
+  its teachers told it to do.
+- **The trained model did not write more answers**: 180 of 300 episodes, and 202 for `L0`.
+  An episode without an answer is a wrong answer. Thus the accuracy of `L1` is 60.0% at most,
+  and the accuracy of `L0` is 67.3% at most. For the hard tasks of the families of the
+  training, `L1` wrote 29 answers and `L0` wrote 51.
+- **More episodes of the trained model stopped at the output limit**: 109, and 66 for `L0`.
+  91 of these 109 episodes have no sub-agent call.
+- **The trained model uses 2.1 times the output tokens**, and 7.4 times for the easy tasks.
+  Thus its score for each output token is higher than that of `L0` only if its accuracy is
+  more than 2.1 times the accuracy of `L0`. With the limits above, that is possible only if
+  the accuracy of `L0` is less than 29%.
+
+These numbers are for one training run. The three trials show the variation of the sampling,
+not the variation of the training.
+
+### The run
+
+- **Cost.** The usage report of Tinker (`AdminClient.get_billing_usage`) gives a rate of
+  0 USD for each token of this model ID: the prompt tokens, the sampled tokens, the 111
+  million training tokens of the pilot and of the experiment, and the sampling from the
+  trained checkpoints. The run sampled approximately 1,000 million tokens.
+- **Time.** The run needed approximately 43 hours of operation in 65 hours. The free tier
+  samples 20 to 45 million tokens in one hour, and more episodes at the same time do not
+  make it faster.
+- **Stops.** The computer slept three times (two times with an empty battery, one time with
+  a closed lid), and its network stopped three times, one time for six hours. Each time the
+  session of Tinker expired or the requests waited, and the run continued from its saved
+  episodes. Two corrections of the code came from this: the teacher collection stops at a
+  failed model call, and an episode that gets to its time limit because a request waited is
+  not a result. The teacher runs of two tasks that these problems changed were collected
+  again.
+
 ## What is tested
 
 - The scoring function is a port of the function of the leaderboard. It gives the same
@@ -404,15 +496,13 @@ epoch, and 0.2 million tokens for each validation run and each pass. Read the pl
 
 ## What is not tested
 
-- The experiment did not finish. The pilot is too small to show a difference between the
-  models.
-- `Qwen/Qwen4-35B-A3B` did not run. The pilot used Inkling 2 Mini.
+- The accuracy of the experiment is not known. The leaderboard did not score the files of
+  answers yet.
+- The experiment has one training run. We do not know the variation between training runs.
+- `Qwen/Qwen4-35B-A3B` did not run. The pilot and the experiment used Inkling 2 Mini.
 - We did not give a file of answers to the leaderboard.
-- We do not know the rate limit of the free tier of Inkling 2 Mini. The pilot ran 2 episodes
-  at the same time and did not get to it.
-- The context length of `Qwen/Qwen4-35B-A3B` on Tinker is 64K or 256K tokens, by the model
-  ID. `mass` gets the length from Tinker when the run starts. We did not check which length
-  this model name gives.
+- Tinker gives no numbers for the rate limit of the free tier of Inkling 2 Mini. The run
+  sampled 20 to 45 million tokens in one hour.
 
 ## Differences from the paper
 
