@@ -4,12 +4,12 @@ This page describes an experiment that tests MASS on a benchmark that the paper 
 [DABstep](https://arxiv.org/abs/2506.23719) (Data Agent Benchmark for Multi-step Reasoning,
 Egg et al., 2025), a benchmark of payments-analytics questions from Adyen.
 
-> **Status: the experiment ran on Tinker from 2026-12-25 to 2026-12-28, with the free tier of
+> **Status: the experiment ran on Tinker from 2026-12-25 to 2026-12-31, with the free tier of
 > Inkling 2 Mini. The accuracy is not known yet.** The answers of the held-out tasks are not
 > public, and the files of answers did not go to the leaderboard yet. See
 > [The experiment](#the-experiment) for what the run shows without the answers: the trained
-> model delegates to sub-agents, it does not write more answers, and it uses two times the
-> output tokens.
+> model delegates to sub-agents, it does not write more answers than the base model, and it
+> uses two to four times the output tokens.
 
 ## The question
 
@@ -464,12 +464,70 @@ What these numbers show:
 These numbers are for one training run. The three trials show the variation of the sampling,
 not the variation of the training.
 
+### A later checkpoint
+
+`L1` is the checkpoint with the lowest validation loss: step 150 of 682. It calls sub-agents
+in 56% of its episodes. In the hard tasks, the episodes of `L1` with a sub-agent call have an
+answer in 85% of the cases, and the episodes without one in 14%. This suggested that a
+checkpoint that always delegates writes more answers. To test this, we measured the checkpoint
+of the last step (step 682, validation loss 0.1745) on the same tasks with the same seeds.
+
+| Tasks | Model | Episodes | With an answer | Stopped at the output limit | Episodes with a sub-agent | Output tokens for each episode |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Easy (30) | `L0` | 90 | 87 | 3 | 0 | 4,060 |
+| Easy (30) | Step 150 | 90 | 83 | 7 | 74 | 29,919 |
+| Easy (30) | Step 682 | 90 | 75 | 16 | 84 | 54,373 |
+| Hard, families of the training (30) | `L0` | 90 | 51 | 29 | 0 | 24,324 |
+| Hard, families of the training (30) | Step 150 | 90 | 29 | 51 | 31 | 42,944 |
+| Hard, families of the training (30) | Step 682 | 90 | 40 | 42 | 73 | 75,355 |
+| Hard, other families (40) | `L0` | 120 | 64 | 34 | 0 | 25,233 |
+| Hard, other families (40) | Step 150 | 120 | 68 | 51 | 64 | 41,711 |
+| Hard, other families (40) | Step 682 | 120 | 71 | 45 | 99 | 74,259 |
+| All (100) | `L0` | 300 | 202 | 66 | 0 | 18,609 |
+| All (100) | Step 150 | 300 | 180 | 109 | 169 | 38,543 |
+| All (100) | Step 682 | 300 | 186 | 103 | 256 | 68,622 |
+
+**The test does not confirm the idea.** The checkpoint of step 682 calls sub-agents in 85% of
+its episodes, but it does not write more answers than `L0`:
+
+- In the hard tasks, it wrote 111 answers in 210 episodes, and `L0` wrote 115. For the same
+  task and the same trial, it wrote an answer where `L0` wrote none in 38 episodes, and it
+  wrote none where `L0` wrote one in 42 episodes.
+- In the easy tasks, it wrote 75 answers, and `L0` wrote 87.
+- Its episodes with a sub-agent call have an answer in 64% of the hard tasks, not in 85%.
+  The 85% of step 150 was an effect of the selection: that checkpoint delegated more in the
+  tasks in which `L0` also wrote more answers.
+- It uses 3.7 times the output tokens of `L0`.
+
+Thus more training gives more delegation and a higher cost, and it gives no more answers. For
+this model and this benchmark, the work with sub-agents does not complete more tasks than
+the work of the model alone.
+
+### Why the training did not help
+
+These points come from the data of the run. They are not tested as causes.
+
+- **The judge is the model, and it does not have the answers.** Of the 912 judgments of the
+  round, 26% are ties, and most of these ties are judgments without a verdict. Each pair has
+  two judgments with the two sequences of the workspaces. In 34% of the pairs, the two
+  judgments are not the same. The workflow search accepted approximately 40% of the proposals
+  in each of its four iterations.
+- **The tournament had little to select.** The eligible runs of a task give the same answer
+  in 82% of the cases, and the best run has the most frequent answer in 27 of 30 tasks.
+- **The training data has turns that are not good examples.** 16 turns of sub-agents stopped
+  at the output limit, and 13 turns repeat the same sentences. They are 2% of the supervised
+  tokens. `mass` does not remove such turns.
+- **The validation loss changed by 2%.** The model trains on its own runs.
+- **The benchmark asks for one exact answer to a short question.** The paper measures on
+  research tasks with partial scores.
+
 ### The run
 
 - **Cost.** The usage report of Tinker (`AdminClient.get_billing_usage`) gives a rate of
   0 USD for each token of this model ID: the prompt tokens, the sampled tokens, the 111
   million training tokens of the pilot and of the experiment, and the sampling from the
-  trained checkpoints. The run sampled approximately 1,000 million tokens.
+  trained checkpoints. The experiment sampled 900 to 1,000 million tokens, and the
+  measurement of the later checkpoint 370 million more.
 - **Time.** The run needed approximately 43 hours of operation in 65 hours. The free tier
   samples 20 to 45 million tokens in one hour, and more episodes at the same time do not
   make it faster.

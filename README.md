@@ -52,7 +52,8 @@ flowchart LR
   free tier of Inkling 2 Mini: the search, the teacher collection, the training, and the
   measurement of the base model and of the trained model on 100 held-out tasks. The trained
   model delegates to sub-agents without a workflow, as the paper reports. It did not write
-  more answers, and it uses two times the output tokens. Its accuracy is not known yet. A run
+  more answers, and it uses two to four times the output tokens. Its accuracy is not known
+  yet. A run
   on Tinker can cost money. Start with `configs/small.yaml`, and read
   [Cost and safety](docs/cost-and-safety.md) first.
 

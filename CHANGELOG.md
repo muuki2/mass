@@ -18,6 +18,10 @@ This file records all important changes to this project. The format follows
   need the answers of the benchmark. The trained model calls sub-agents in 56% of the episodes
   (the base model: none), it wrote 180 answers (the base model: 202), and it uses 2.1 times
   the output tokens. The accuracy is not known: the leaderboard did not score the answers yet.
+- A second measurement of the DABstep experiment: the checkpoint of the last training step
+  (step 682), on the same tasks with the same seeds. It calls sub-agents in 85% of the
+  episodes, it wrote 186 answers (the base model: 202), and it uses 3.7 times the output
+  tokens. `docs/dabstep.md` also gives data on why the training did not help.
 - The pilot of the DABstep experiment ran on Tinker on 2026-12-25, with the free tier of
   Inkling 2 Mini. This is the first run of the code on the service. Each step ran: the
   measurement of the base model, the workflow search, the teacher collection, the training
